@@ -40,7 +40,7 @@ class Runtime:
             raw={"presence": "RESIDENT"},
         )
 
-    def join_zone(self, *, zone_id, peers, ctx):
+    def join_zone(self, *, zone_id, ctx):
         return RuntimeReceipt(ok=True, physical_identity=zone_id, raw={"outcome": "JOINED"})
 
     def mount(self, *, parent_zone_id, target_zone_id, path, ctx):

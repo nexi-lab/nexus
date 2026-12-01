@@ -1829,7 +1829,6 @@ class ZoneApplicationService:
             if event_type == "zone.join":
                 receipt = self._runtime.join_zone(
                     zone_id=str(payload["zone_id"]),
-                    peers=list(payload.get("peers") or ()),
                     ctx={**ctx, "learner": bool(payload.get("learner", False))},
                 )
             elif event_type == "zone.mount":

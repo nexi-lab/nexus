@@ -52,7 +52,7 @@ class FakeRuntime:
             )
         return RuntimeReceipt(ok=False, error="not resident")
 
-    def join_zone(self, *, zone_id: str, peers: list[str], ctx) -> RuntimeReceipt:
+    def join_zone(self, *, zone_id: str, ctx) -> RuntimeReceipt:
         self.calls.append("join")
         return RuntimeReceipt(
             ok=self.ok,
@@ -1577,7 +1577,7 @@ def _rearm_runtime_outbox(session_factory) -> None:
 class _JoinFailsRuntime(FakeRuntime):
     """Creates succeed, joins answer with an indeterminate failure."""
 
-    def join_zone(self, *, zone_id, peers, ctx) -> RuntimeReceipt:
+    def join_zone(self, *, zone_id, ctx) -> RuntimeReceipt:
         self.calls.append("join")
         return RuntimeReceipt(ok=False, error="indeterminate")
 

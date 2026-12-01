@@ -86,15 +86,19 @@ class ZoneRuntimeServiceServicer(object):
 
     def ZoneCreate(self, request, context):
         """Create a new tenant/data zone. Idempotent per operation_id; the same
-        address book replays the original receipt, a different one is refused.
+        request replays the original receipt, a different one is refused.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ZoneJoin(self, request, context):
-        """Join an existing zone. NEVER bootstraps a founder — a join that cannot
-        reach a peer fails loudly instead of degrading into a create (R9).
+        """Join an existing zone: request membership through the node's seed
+        addresses. JOINED means this node's applied ConfState names it as the
+        requested learner or voter. No leader admitting it is UNAVAILABLE: the
+        operation stays PENDING with no replica left behind, and a retry of the
+        same operation_id drives it again. NEVER bootstraps a founder — a join
+        can never degrade into a create (R9).
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

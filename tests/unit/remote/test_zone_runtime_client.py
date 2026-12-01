@@ -58,7 +58,6 @@ def test_typed_create_carries_stable_operation_id() -> None:
                 "operation_id": "op-1",
                 "request_hash": 0,
                 "zone_id": "team-alpha",
-                "peers": [],
             },
             7,
         )
@@ -174,32 +173,38 @@ def test_unavailable_rpc_and_non_rpc_errors_stay_unknown_retryable() -> None:
             )
 
 
-def test_rpc_transport_builds_the_typed_mutation_dto() -> None:
+@pytest.mark.parametrize(
+    ("method", "kind", "outcome"),
+    [("ZoneCreate", "create", "CREATED"), ("ZoneJoin", "join", "JOINED")],
+)
+def test_rpc_transport_builds_the_typed_mutation_dto(method, kind, outcome) -> None:
     captured = {}
 
-    def create(request, *, timeout):
+    def mutate(request, *, timeout):
         captured["request"] = request
         captured["timeout"] = timeout
         return zone_runtime_pb2.ZoneReceipt(
             operation_id=request.mutation.operation_id,
             zone_id=request.zone_id,
-            kind="create",
-            outcome="CREATED",
+            kind=kind,
+            outcome=outcome,
         )
 
     transport = object.__new__(RPCTransport)
     transport._auth_token = "runtime-token"
     transport._timeout = 30.0
-    transport._zone_runtime_stub = SimpleNamespace(ZoneCreate=create)
-    raw = transport.zone_runtime_call(
-        "ZoneCreate",
-        {"operation_id": "op-typed", "zone_id": "team-alpha", "peers": ["n2:2126"]},
-        timeout_s=4,
-    )
+    transport._zone_runtime_stub = SimpleNamespace(**{method: mutate})
+    runtime = KernelRpcZoneRuntimePort(transport, timeout_s=4)
+    ctx = {"operation_id": "op-typed"}
+    if method == "ZoneJoin":
+        receipt = runtime.join_zone(zone_id="team-alpha", ctx={**ctx, "learner": True})
+        assert captured["request"].learner
+    else:
+        receipt = runtime.create_zone(zone_id="team-alpha", ctx=ctx)
 
     request = captured["request"]
     assert request.auth_token == "runtime-token"
+    assert request.zone_id == "team-alpha"
     assert request.mutation.operation_id == "op-typed"
-    assert list(request.peers) == ["n2:2126"]
     assert captured["timeout"] == 4
-    assert raw["outcome"] == "CREATED"
+    assert receipt.ok and receipt.raw["outcome"] == outcome

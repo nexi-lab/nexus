@@ -82,9 +82,7 @@ class ZoneRuntimePort(Protocol):
 
     def create_zone(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt: ...
 
-    def join_zone(
-        self, *, zone_id: str, peers: list[str], ctx: dict[str, Any]
-    ) -> RuntimeReceipt: ...
+    def join_zone(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt: ...
 
     def zone_status(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt: ...
 
@@ -178,18 +176,16 @@ class KernelRpcZoneRuntimePort:
                 "operation_id": self._operation_id(ctx),
                 "request_hash": 0,
                 "zone_id": zone_id,
-                "peers": list(ctx.get("peers") or ()),
             },
         )
 
-    def join_zone(self, *, zone_id: str, peers: list[str], ctx: dict[str, Any]) -> RuntimeReceipt:
+    def join_zone(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt:
         return self._invoke(
             "ZoneJoin",
             {
                 "operation_id": self._operation_id(ctx),
                 "request_hash": 0,
                 "zone_id": zone_id,
-                "peers": peers,
                 "learner": bool(ctx.get("learner", False)),
             },
         )
@@ -355,7 +351,7 @@ class NullZoneRuntimePort:
     def create_zone(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt:
         return RuntimeReceipt(ok=False, error="zone runtime not armed")
 
-    def join_zone(self, *, zone_id: str, peers: list[str], ctx: dict[str, Any]) -> RuntimeReceipt:
+    def join_zone(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt:
         return RuntimeReceipt(ok=False, error="zone runtime not armed")
 
     def zone_status(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt:

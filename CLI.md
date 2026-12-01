@@ -100,6 +100,11 @@ nexus env --shell fish | source
 | `NEXUS_TLS_KEY` | `/path/to/key` (if TLS) |
 | `NEXUS_TLS_CA` | `/path/to/ca` (if TLS) |
 
+Python VFS clients verify the dialed hostname or IP by default. When dialing a
+Rust cluster node by its network address, set `NEXUS_TLS_SERVER_NAME=nexus-node`
+in the client environment to verify the cluster name in the node certificate.
+The configured CA and client certificate still participate in mutual TLS.
+
 ### `nexus run <cmd>`
 
 Run a command with Nexus env vars injected. Interactive (stdin/stdout pass-through).

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,13 +12,26 @@ class ZoneTlsConfig:
     """Paths to TLS material for a Nexus zone node.
 
     Construct via :meth:`from_data_dir` for auto-detection or pass paths
-    explicitly.  Property accessors read PEM bytes lazily.
+    explicitly. Property accessors read PEM bytes lazily. The client verifies
+    the dialed host by default. A deployment can select a separate
+    TLS name through ``NEXUS_TLS_SERVER_NAME`` or an explicit ``server_name``.
     """
 
     ca_cert_path: Path
     node_cert_path: Path
     node_key_path: Path
     known_zones_path: Path
+    server_name: str | None = None
+
+    @classmethod
+    def _from_paths(cls, ca: Path, cert: Path, key: Path) -> ZoneTlsConfig:
+        return cls(
+            ca_cert_path=ca,
+            node_cert_path=cert,
+            node_key_path=key,
+            known_zones_path=ca.parent / "known_zones",
+            server_name=os.environ.get("NEXUS_TLS_SERVER_NAME") or None,
+        )
 
     @classmethod
     def from_data_dir(cls, data_dir: str | Path) -> ZoneTlsConfig | None:
@@ -36,12 +50,7 @@ class ZoneTlsConfig:
         key = tls_dir / "node-key.pem"
         if not (ca.exists() and cert.exists() and key.exists()):
             return None
-        return cls(
-            ca_cert_path=ca,
-            node_cert_path=cert,
-            node_key_path=key,
-            known_zones_path=tls_dir / "known_zones",
-        )
+        return cls._from_paths(ca, cert, key)
 
     @classmethod
     def from_data_dir_any(cls, data_dir: str | Path) -> ZoneTlsConfig | None:
@@ -60,12 +69,7 @@ class ZoneTlsConfig:
         key = tls_dir / "server.key"
         if not (ca.exists() and cert.exists() and key.exists()):
             return None
-        return cls(
-            ca_cert_path=ca,
-            node_cert_path=cert,
-            node_key_path=key,
-            known_zones_path=tls_dir / "known_zones",
-        )
+        return cls._from_paths(ca, cert, key)
 
     @classmethod
     def from_env(cls) -> ZoneTlsConfig | None:
@@ -75,18 +79,11 @@ class ZoneTlsConfig:
         then auto-detects from ``{NEXUS_DATA_DIR}/tls/``.  Returns ``None``
         when no TLS material is available.
         """
-        import os
-
         cert = os.environ.get("NEXUS_TLS_CERT")
         key = os.environ.get("NEXUS_TLS_KEY")
         ca = os.environ.get("NEXUS_TLS_CA")
         if cert and key and ca:
-            return cls(
-                ca_cert_path=Path(ca),
-                node_cert_path=Path(cert),
-                node_key_path=Path(key),
-                known_zones_path=Path(ca).parent / "known_zones",
-            )
+            return cls._from_paths(Path(ca), Path(cert), Path(key))
 
         data_dir = os.environ.get("NEXUS_DATA_DIR")
         if data_dir:

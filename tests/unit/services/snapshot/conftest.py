@@ -55,6 +55,7 @@ class FakeResult:
 
     def __init__(self, items: list[Any]) -> None:
         self._items = items
+        self.rowcount = 1
 
     def scalars(self) -> "FakeResult":
         return self

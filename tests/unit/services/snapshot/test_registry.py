@@ -56,10 +56,12 @@ class TestTrackPath:
         assert registry.tracked_path_count == 2
 
     def test_track_path_unregistered_transaction(self, registry: TransactionRegistry) -> None:
-        # Path gets tracked but transaction has no path set
+        # A transaction first seen on this worker must still be removable.
         result = registry.track_path("unknown-txn", "/file.txt")
         assert result is True
         assert registry.get_transaction_for_path("/file.txt") == "unknown-txn"
+        assert registry.unregister("unknown-txn") == {"/file.txt"}
+        assert registry.get_transaction_for_path("/file.txt") is None
 
 
 class TestFastPath:

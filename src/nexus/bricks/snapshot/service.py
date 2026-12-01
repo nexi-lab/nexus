@@ -17,7 +17,6 @@ import json
 import logging
 import uuid
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -207,6 +206,7 @@ class TransactionalSnapshotService:
     ) -> None:
         """Internal: track a filesystem operation within a transaction."""
         # Hold CAS reference to prevent GC of original content
+        held = False
         if original_hash is not None and hasattr(self._cas_store, "hold_reference"):
             held = self._cas_store.hold_reference(original_hash)
             if not held:
@@ -221,7 +221,7 @@ class TransactionalSnapshotService:
         tracked = self._registry.track_path(transaction_id, path)
         if not tracked:
             # Release the hold we just acquired since we can't track
-            if original_hash is not None and hasattr(self._cas_store, "release"):
+            if held:
                 self._cas_store.release(original_hash)
             raise TransactionConflictError(
                 conflicts=[
@@ -245,6 +245,11 @@ class TransactionalSnapshotService:
                 original_metadata=metadata_json,
                 new_hash=new_hash,
             )
+        except (TransactionNotActiveError, TransactionNotFoundError):
+            self._registry.unregister(transaction_id)
+            if held:
+                self._cas_store.release(original_hash)
+            raise
         except Exception:
             logger.exception(
                 "Failed to persist snapshot entry for path=%s txn=%s",
@@ -264,28 +269,39 @@ class TransactionalSnapshotService:
         new_hash: str | None,
     ) -> None:
         """Persist a SnapshotEntryModel to DB (synchronous)."""
-        from nexus.storage.models.transaction_snapshot import SnapshotEntryModel
+        from sqlalchemy import update
+
+        from nexus.storage.models.transaction_snapshot import (
+            SnapshotEntryModel,
+            TransactionSnapshotModel,
+        )
 
         with self._session_factory() as session:
-            entry = SnapshotEntryModel(
-                entry_id=str(uuid.uuid4()),
-                transaction_id=transaction_id,
-                path=path,
-                operation=operation,
-                original_hash=original_hash,
-                original_metadata=original_metadata,
-                new_hash=new_hash,
-                created_at=datetime.now(UTC),
+            admission = (
+                update(TransactionSnapshotModel)
+                .where(
+                    TransactionSnapshotModel.transaction_id == transaction_id,
+                    TransactionSnapshotModel.status == "active",
+                )
+                .values(entry_count=TransactionSnapshotModel.entry_count + 1)
             )
-            session.add(entry)
-
-            # Increment entry_count on parent transaction
-            from nexus.storage.models.transaction_snapshot import TransactionSnapshotModel
-
-            txn = session.get(TransactionSnapshotModel, transaction_id)
-            if txn is not None:
-                txn.entry_count = (txn.entry_count or 0) + 1
-
+            if session.execute(admission).rowcount == 0:
+                txn = session.get(TransactionSnapshotModel, transaction_id)
+                if txn is None:
+                    raise TransactionNotFoundError(transaction_id)
+                raise TransactionNotActiveError(transaction_id, txn.status)
+            session.add(
+                SnapshotEntryModel(
+                    entry_id=str(uuid.uuid4()),
+                    transaction_id=transaction_id,
+                    path=path,
+                    operation=operation,
+                    original_hash=original_hash,
+                    original_metadata=original_metadata,
+                    new_hash=new_hash,
+                    created_at=datetime.now(UTC),
+                )
+            )
             session.commit()
 
     # ------------------------------------------------------------------
@@ -352,19 +368,14 @@ class TransactionalSnapshotService:
         """
         import asyncio
 
-        # Load transaction and entries
-        txn_model, entries = await asyncio.to_thread(
-            self._load_transaction_with_entries, transaction_id
-        )
+        return await asyncio.to_thread(self._finish_transaction, transaction_id, "committed")
 
-        if txn_model.status != "active":
-            raise TransactionNotActiveError(transaction_id, txn_model.status)
-
+    def _verify_commit(self, entries: list[SnapshotEntry], zone_id: str) -> None:
         # Conflict detection: compare new_hash vs current metadata content_id
         conflicts: list[ConflictInfo] = []
         for entry in entries:
             if entry.new_hash is not None:
-                current_stat = self._kernel.sys_stat(entry.path, ROOT_ZONE_ID)
+                current_stat = self._kernel.sys_stat(entry.path, zone_id)
                 current_hash = current_stat["content_id"] if current_stat else None
                 if current_hash != entry.new_hash:
                     conflicts.append(
@@ -379,31 +390,32 @@ class TransactionalSnapshotService:
         if conflicts:
             raise TransactionConflictError(conflicts)
 
-        return await asyncio.to_thread(self._finish_transaction, txn_model, entries, "committed")
-
-    def _finish_transaction(
-        self, txn: Any, entries: list[SnapshotEntry], status: str
-    ) -> TransactionInfo:
+    def _finish_transaction(self, transaction_id: str, status: str) -> TransactionInfo:
         from sqlalchemy import update
 
         from nexus.storage.models.transaction_snapshot import TransactionSnapshotModel
 
         with self._session_factory() as session:
-            transition = (
+            # A conditional write serializes entry admission and finalization on both
+            # PostgreSQL and SQLite. Read the entry list while that transaction is held.
+            session.execute(
                 update(TransactionSnapshotModel)
                 .where(
-                    TransactionSnapshotModel.transaction_id == txn.transaction_id,
+                    TransactionSnapshotModel.transaction_id == transaction_id,
                     TransactionSnapshotModel.status == "active",
                 )
-                .values(status=status, completed_at=datetime.now(UTC))
+                .values(status=TransactionSnapshotModel.status)
             )
-            if session.execute(transition).rowcount == 0:
-                current = session.get(TransactionSnapshotModel, txn.transaction_id)
-                if current is None:
-                    raise TransactionNotFoundError(txn.transaction_id)
-                raise TransactionNotActiveError(txn.transaction_id, current.status)
+            txn, entries = self._load_transaction_with_entries(transaction_id, session)
+            if txn.status != "active":
+                raise TransactionNotActiveError(transaction_id, txn.status)
             if status == "rolled_back":
                 self._restore_entries(entries, txn.zone_id)
+            else:
+                self._verify_commit(entries, txn.zone_id)
+            txn.status = status
+            txn.completed_at = datetime.now(UTC)
+            info = _model_to_info(txn)
             session.commit()
 
         for entry in entries:
@@ -418,11 +430,11 @@ class TransactionalSnapshotService:
                         "Failed to release content after %s: hash=%s txn=%s",
                         status,
                         content_id,
-                        txn.transaction_id,
+                        transaction_id,
                     )
-        self._registry.unregister(txn.transaction_id)
-        logger.info("Transaction %s: txn=%s entries=%d", status, txn.transaction_id, len(entries))
-        return replace(_model_to_info(txn), status=status)
+        self._registry.unregister(transaction_id)
+        logger.info("Transaction %s: txn=%s entries=%d", status, transaction_id, len(entries))
+        return info
 
     def _restore_metadata_from_snapshot(
         self, path: str, original_hash: str, metadata_json: str
@@ -464,14 +476,7 @@ class TransactionalSnapshotService:
         """
         import asyncio
 
-        txn_model, entries = await asyncio.to_thread(
-            self._load_transaction_with_entries, transaction_id
-        )
-
-        if txn_model.status != "active":
-            raise TransactionNotActiveError(transaction_id, txn_model.status)
-
-        return await asyncio.to_thread(self._finish_transaction, txn_model, entries, "rolled_back")
+        return await asyncio.to_thread(self._finish_transaction, transaction_id, "rolled_back")
 
     def _restore_entries(self, entries: list[SnapshotEntry], zone_id: str) -> None:
         # System context for admin cleanup operations (rollback deletes).
@@ -640,9 +645,8 @@ class TransactionalSnapshotService:
     # ------------------------------------------------------------------
 
     def _load_transaction_with_entries(
-        self, transaction_id: str
+        self, transaction_id: str, session: Any
     ) -> tuple[Any, list[SnapshotEntry]]:
-        """Load transaction model and its entries (synchronous, for asyncio.to_thread)."""
         from sqlalchemy import select
 
         from nexus.storage.models.transaction_snapshot import (
@@ -650,33 +654,12 @@ class TransactionalSnapshotService:
             TransactionSnapshotModel,
         )
 
-        with self._session_factory() as session:
-            txn = session.get(TransactionSnapshotModel, transaction_id)
-            if txn is None:
-                raise TransactionNotFoundError(transaction_id)
-
-            stmt = (
-                select(SnapshotEntryModel)
-                .where(SnapshotEntryModel.transaction_id == transaction_id)
-                .order_by(SnapshotEntryModel.created_at.asc())
-            )
-            entry_models = list(session.execute(stmt).scalars().all())
-            entries = [_model_to_entry(m) for m in entry_models]
-
-            # Detach txn model fields before session closes
-            # (we need to return it outside the session scope)
-            from nexus.storage.models.transaction_snapshot import TransactionSnapshotModel as _TSM
-
-            detached = _TSM(
-                transaction_id=txn.transaction_id,
-                zone_id=txn.zone_id,
-                agent_id=txn.agent_id,
-                status=txn.status,
-                description=txn.description,
-                created_at=txn.created_at,
-                expires_at=txn.expires_at,
-                completed_at=txn.completed_at,
-                entry_count=txn.entry_count,
-            )
-
-            return detached, entries
+        txn = session.get(TransactionSnapshotModel, transaction_id)
+        if txn is None:
+            raise TransactionNotFoundError(transaction_id)
+        stmt = (
+            select(SnapshotEntryModel)
+            .where(SnapshotEntryModel.transaction_id == transaction_id)
+            .order_by(SnapshotEntryModel.created_at.asc())
+        )
+        return txn, [_model_to_entry(m) for m in session.execute(stmt).scalars().all()]

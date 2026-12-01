@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -390,17 +390,14 @@ class TestRollback:
         txn = await service.begin(ROOT_ZONE_ID)
         service.track_write(txn.transaction_id, "/existing", "original", {"size": 4}, "changed")
         gate = Barrier(2)
-        load = service._load_transaction_with_entries
+        finish = service._finish_transaction
 
-        def load_before_finalization(txn_id: str) -> Any:
-            result = load(txn_id)
+        def finish_together(txn_id: str, status: str) -> Any:
             gate.wait(timeout=5)
-            return result
+            return finish(txn_id, status)
 
         with (
-            patch.object(
-                service, "_load_transaction_with_entries", side_effect=load_before_finalization
-            ),
+            patch.object(service, "_finish_transaction", side_effect=finish_together),
             patch.object(
                 metadata_store, "sys_setattr", wraps=metadata_store.sys_setattr
             ) as restore,
@@ -421,6 +418,66 @@ class TestRollback:
         )
         restore.assert_called_once()
         assert cas_store.release_calls == ["original"]
+
+    @pytest.mark.asyncio
+    async def test_entry_admission_is_ordered_with_rollback(
+        self,
+        persisted_service: TransactionalSnapshotService,
+        metadata_store: FakeMetadataStore,
+        cas_store: FakeCASStore,
+    ) -> None:
+        service = persisted_service
+        txn = await service.begin(ROOT_ZONE_ID)
+        service.track_write(txn.transaction_id, "/first", "one", {"size": 3}, "changed")
+        service.track_write(txn.transaction_id, "/second", "two", {"size": 3}, "changed")
+        admitted = Event()
+        resume = Event()
+        restore = metadata_store.sys_setattr
+
+        def pause_restore(path: str, **attrs: Any) -> Any:
+            admitted.set()
+            assert resume.wait(timeout=5)
+            return restore(path, **attrs)
+
+        tracking_started = Event()
+        persist = service._persist_entry
+
+        def observe_tracking(**entry: Any) -> None:
+            tracking_started.set()
+            persist(**entry)
+
+        with (
+            patch.object(metadata_store, "sys_setattr", side_effect=pause_restore),
+            patch.object(service, "_persist_entry", side_effect=observe_tracking),
+        ):
+            rollback = asyncio.create_task(service.rollback(txn.transaction_id))
+            try:
+                assert await asyncio.to_thread(admitted.wait, 5)
+                tracking = asyncio.create_task(
+                    asyncio.to_thread(
+                        service.track_write,
+                        txn.transaction_id,
+                        "/late",
+                        "three",
+                        {"size": 5},
+                        "changed",
+                    )
+                )
+                assert await asyncio.to_thread(tracking_started.wait, 5)
+            finally:
+                resume.set()
+            receipt = await rollback
+            with pytest.raises(TransactionNotActiveError):
+                await tracking
+
+        assert receipt.entry_count == 2
+        assert {path: meta.content_id for path, meta in metadata_store.data.items()} == {
+            "/first": "one",
+            "/second": "two",
+        }
+        assert service.registry.get_transaction_for_path("/late") is None
+        assert cas_store.held == {}
+        assert sorted(cas_store.release_calls) == ["one", "three", "two"]
 
     @pytest.mark.asyncio
     async def test_rollback_write_restores_metadata(

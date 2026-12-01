@@ -185,8 +185,12 @@ class RPCTransport:
                 private_key=tls_config.node_key_pem,
                 certificate_chain=tls_config.node_cert_pem,
             )
+            options: list[tuple[str, int | str]] = [*_CHANNEL_OPTIONS]
+            server_name = getattr(tls_config, "server_name", None)
+            if server_name:
+                options.append(("grpc.ssl_target_name_override", server_name))
             self._channel: grpc.Channel = grpc.secure_channel(
-                server_address, creds, options=_CHANNEL_OPTIONS
+                server_address, creds, options=options
             )
         else:
             host = server_address.rsplit(":", 1)[0].strip("[]")

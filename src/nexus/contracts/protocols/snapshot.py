@@ -121,6 +121,8 @@ class SnapshotServiceProtocol(Protocol):
     async def list_entries(self, transaction_id: str) -> list[SnapshotEntry]: ...
 
     # Sync methods (called from sync write path)
+    def validate_path_available(self, transaction_id: str, path: str) -> None: ...
+
     def track_write(
         self,
         transaction_id: str,

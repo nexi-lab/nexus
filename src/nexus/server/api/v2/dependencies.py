@@ -16,6 +16,7 @@ from nexus.core.protocols.vfs_core import VFSCoreProtocol
 from nexus.server.dependencies import get_operation_context, require_auth
 
 if TYPE_CHECKING:
+    from nexus.contracts.protocols.snapshot import SnapshotServiceProtocol, TransactionInfo
     from nexus.contracts.types import OperationContext
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,28 @@ async def get_nexus_fs(request: Request) -> VFSCoreProtocol:
     if not request.app.state.nexus_fs:
         raise HTTPException(status_code=503, detail="NexusFS not initialized")
     return cast(VFSCoreProtocol, request.app.state.nexus_fs)
+
+
+def require_snapshot_service(request: Request, fs: Any) -> "SnapshotServiceProtocol":
+    """Resolve the snapshot owner used by this filesystem and HTTP application."""
+    lookup = getattr(fs, "service", None)
+    service = lookup("snapshot_service") if lookup is not None else None
+    if service is None:
+        service = getattr(request.app.state, "transactional_snapshot_service", None)
+    if service is None:
+        service = getattr(fs, "_snapshot_service", None)
+    if service is None:
+        raise HTTPException(status_code=503, detail="Snapshot service not available")
+    return cast("SnapshotServiceProtocol", service)
+
+
+async def require_zone_transaction(
+    service: "SnapshotServiceProtocol", transaction_id: str, zone_id: str | None
+) -> "TransactionInfo":
+    info = await service.get_transaction(transaction_id)
+    if info is None or zone_id is None or info.zone_id != zone_id:
+        raise HTTPException(status_code=404, detail=f"Transaction not found: {transaction_id}")
+    return info
 
 
 async def get_record_store(request: Request) -> Any:

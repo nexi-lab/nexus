@@ -4,10 +4,14 @@ Tests the snapshot service's core lifecycle: begin, track, commit, rollback,
 and cleanup. Uses mocks for CAS store, metadata store, and session factory.
 """
 
+import asyncio
 import json
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from threading import Barrier
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -311,6 +315,112 @@ class TestCommit:
 
 class TestRollback:
     """Tests for rollback restoring files to pre-transaction state."""
+
+    @pytest.fixture()
+    def persisted_service(
+        self,
+        tmp_path: Path,
+        metadata_store: FakeMetadataStore,
+        cas_store: FakeCASStore,
+    ) -> Iterator[TransactionalSnapshotService]:
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        from nexus.storage.models.transaction_snapshot import (
+            SnapshotEntryModel,
+            TransactionSnapshotModel,
+        )
+
+        engine = create_engine(f"sqlite:///{tmp_path / 'snapshot.db'}")
+        try:
+            for table in (TransactionSnapshotModel.__table__, SnapshotEntryModel.__table__):
+                table.create(engine)
+            yield TransactionalSnapshotService(
+                MagicMock(session_factory=sessionmaker(engine)),
+                cas_store,
+                metadata_store,
+                _fake_metadata_factory,
+            )
+        finally:
+            engine.dispose()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("failed_operation", ["restore", "unlink"])
+    async def test_failed_rollback_preserves_transaction_for_retry(
+        self,
+        persisted_service: TransactionalSnapshotService,
+        metadata_store: FakeMetadataStore,
+        cas_store: FakeCASStore,
+        failed_operation: str,
+    ) -> None:
+        service = persisted_service
+        txn = await service.begin(ROOT_ZONE_ID, ttl_seconds=0)
+        service.track_write(txn.transaction_id, "/existing", "original", {"size": 4}, "changed")
+        service.track_write(txn.transaction_id, "/created", None, None, "new")
+        metadata_store.data["/existing"] = FakeMetadata("changed")
+        metadata_store.data["/created"] = FakeMetadata("new")
+        syscall = "sys_setattr" if failed_operation == "restore" else "sys_unlink"
+        with patch.object(metadata_store, syscall, side_effect=OSError("backend unavailable")):
+            with pytest.raises(OSError, match="backend unavailable"):
+                await service.rollback(txn.transaction_id)
+            assert await service.cleanup_expired() == 0
+
+        record = await service.get_transaction(txn.transaction_id)
+        assert record is not None and record.status == "active"
+        assert service.is_tracked("/existing") == txn.transaction_id
+        assert cas_store.held == {"original": 1}
+        assert cas_store.release_calls == []
+        assert metadata_store.data["/existing"].content_id == "changed"
+
+        result = await service.rollback(txn.transaction_id)
+        assert result.status == "rolled_back"
+        assert metadata_store.data["/existing"].content_id == "original"
+        assert "/created" not in metadata_store.data
+        assert service.is_tracked("/existing") is None
+        assert sorted(cas_store.release_calls) == ["new", "original"]
+
+    @pytest.mark.asyncio
+    async def test_competing_rollbacks_restore_and_release_once(
+        self,
+        persisted_service: TransactionalSnapshotService,
+        metadata_store: FakeMetadataStore,
+        cas_store: FakeCASStore,
+    ) -> None:
+        service = persisted_service
+        txn = await service.begin(ROOT_ZONE_ID)
+        service.track_write(txn.transaction_id, "/existing", "original", {"size": 4}, "changed")
+        gate = Barrier(2)
+        load = service._load_transaction_with_entries
+
+        def load_before_finalization(txn_id: str) -> Any:
+            result = load(txn_id)
+            gate.wait(timeout=5)
+            return result
+
+        with (
+            patch.object(
+                service, "_load_transaction_with_entries", side_effect=load_before_finalization
+            ),
+            patch.object(
+                metadata_store, "sys_setattr", wraps=metadata_store.sys_setattr
+            ) as restore,
+        ):
+            results = await asyncio.gather(
+                service.rollback(txn.transaction_id),
+                service.rollback(txn.transaction_id),
+                return_exceptions=True,
+            )
+
+        assert sum(isinstance(item, TransactionNotActiveError) for item in results) == 1
+        assert (
+            sum(
+                not isinstance(item, BaseException) and item.status == "rolled_back"
+                for item in results
+            )
+            == 1
+        )
+        restore.assert_called_once()
+        assert cas_store.release_calls == ["original"]
 
     @pytest.mark.asyncio
     async def test_rollback_write_restores_metadata(

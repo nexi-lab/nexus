@@ -17,6 +17,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -378,36 +379,50 @@ class TransactionalSnapshotService:
         if conflicts:
             raise TransactionConflictError(conflicts)
 
-        # Release CAS holds for original content
+        return await asyncio.to_thread(self._finish_transaction, txn_model, entries, "committed")
+
+    def _finish_transaction(
+        self, txn: Any, entries: list[SnapshotEntry], status: str
+    ) -> TransactionInfo:
+        from sqlalchemy import update
+
+        from nexus.storage.models.transaction_snapshot import TransactionSnapshotModel
+
+        with self._session_factory() as session:
+            transition = (
+                update(TransactionSnapshotModel)
+                .where(
+                    TransactionSnapshotModel.transaction_id == txn.transaction_id,
+                    TransactionSnapshotModel.status == "active",
+                )
+                .values(status=status, completed_at=datetime.now(UTC))
+            )
+            if session.execute(transition).rowcount == 0:
+                current = session.get(TransactionSnapshotModel, txn.transaction_id)
+                if current is None:
+                    raise TransactionNotFoundError(txn.transaction_id)
+                raise TransactionNotActiveError(txn.transaction_id, current.status)
+            if status == "rolled_back":
+                self._restore_entries(entries, txn.zone_id)
+            session.commit()
+
         for entry in entries:
-            if entry.original_hash is not None:
+            content_id = entry.original_hash
+            if content_id is None and status == "rolled_back" and entry.operation == "write":
+                content_id = entry.new_hash
+            if content_id is not None:
                 try:
-                    self._cas_store.release(entry.original_hash)
+                    self._cas_store.release(content_id)
                 except Exception:
                     logger.warning(
-                        "Failed to release CAS hold for hash=%s txn=%s",
-                        entry.original_hash,
-                        transaction_id,
+                        "Failed to release content after %s: hash=%s txn=%s",
+                        status,
+                        content_id,
+                        txn.transaction_id,
                     )
-
-        # Update DB status
-        def _update_status() -> Any:
-            from nexus.storage.models.transaction_snapshot import TransactionSnapshotModel
-
-            with self._session_factory() as session:
-                model = session.get(TransactionSnapshotModel, transaction_id)
-                if model is not None:
-                    model.status = "committed"
-                    model.completed_at = datetime.now(UTC)
-                    session.commit()
-                    session.refresh(model)
-                return model
-
-        updated = await asyncio.to_thread(_update_status)
-        self._registry.unregister(transaction_id)
-
-        logger.info("Transaction committed: txn=%s entries=%d", transaction_id, len(entries))
-        return _model_to_info(updated)
+        self._registry.unregister(txn.transaction_id)
+        logger.info("Transaction %s: txn=%s entries=%d", status, txn.transaction_id, len(entries))
+        return replace(_model_to_info(txn), status=status)
 
     def _restore_metadata_from_snapshot(
         self, path: str, original_hash: str, metadata_json: str
@@ -445,7 +460,7 @@ class TransactionalSnapshotService:
         - write: restore original metadata (content still in CAS via held ref)
         - delete: restore file metadata from snapshot
 
-        After restoration: releases CAS holds, updates status, unregisters.
+        A failed restore leaves the transaction active and its references available for retry.
         """
         import asyncio
 
@@ -456,126 +471,54 @@ class TransactionalSnapshotService:
         if txn_model.status != "active":
             raise TransactionNotActiveError(transaction_id, txn_model.status)
 
+        return await asyncio.to_thread(self._finish_transaction, txn_model, entries, "rolled_back")
+
+    def _restore_entries(self, entries: list[SnapshotEntry], zone_id: str) -> None:
         # System context for admin cleanup operations (rollback deletes).
         from nexus.contracts.types import OperationContext
 
         _sys_ctx = OperationContext(user_id="system", groups=[], is_system=True)
 
-        # Process entries in reverse order (LIFO)
         for entry in reversed(entries):
-            try:
-                if entry.original_hash is not None and entry.original_metadata is not None:
-                    # Restore file to pre-transaction state (full metadata available)
-                    restored = self._restore_metadata_from_snapshot(
-                        entry.path, entry.original_hash, entry.original_metadata
-                    )
-                    self._kernel.sys_setattr(
-                        entry.path,
-                        entry_type=0,  # UPDATE existing entry
-                        content_id=restored.content_id,
-                        size=restored.size,
-                        version=restored.version,
-                        modified_at_ms=int(restored.modified_at.timestamp() * 1000)
-                        if restored.modified_at
-                        else None,
-                        created_at_ms=int(restored.created_at.timestamp() * 1000)
-                        if restored.created_at
-                        else None,
-                    )
-                    logger.debug("Restored file: path=%s hash=%s", entry.path, entry.original_hash)
-                elif entry.original_hash is not None and entry.original_metadata is None:
-                    # Restore with minimal metadata (original_metadata was not captured)
-                    if self._metadata_factory is not None:
-                        current_stat = self._kernel.sys_stat(entry.path, ROOT_ZONE_ID)
-                        now_ms = int(datetime.now(UTC).timestamp() * 1000)
-                        self._kernel.sys_setattr(
-                            entry.path,
-                            entry_type=0,  # UPDATE existing entry
-                            content_id=entry.original_hash,
-                            size=current_stat.get("size", 0) if current_stat else 0,
-                            version=current_stat.get("version", 1) if current_stat else 1,
-                            modified_at_ms=now_ms,
-                        )
-                        logger.debug(
-                            "Restored file (minimal): path=%s hash=%s",
-                            entry.path,
-                            entry.original_hash,
-                        )
-                elif entry.operation == "write" and entry.original_hash is None:
-                    # New file created during transaction — delete it
+            if entry.original_hash is None:
+                if entry.operation == "write":
                     try:
-                        self._kernel.sys_unlink(entry.path, context=_sys_ctx)
-                        if entry.new_hash:
-                            self._cas_store.release(entry.new_hash)
-                    except Exception:
-                        logger.warning("Failed to delete new file during rollback: %s", entry.path)
-                elif (
-                    entry.operation == "delete"
-                    and entry.original_hash is not None
-                    and entry.original_metadata
-                ):
-                    # File was deleted — restore from snapshot
-                    meta_dict = json.loads(entry.original_metadata)
-                    _created = (
-                        datetime.fromisoformat(meta_dict["created_at"])
-                        if meta_dict.get("created_at")
-                        else datetime.now(UTC)
-                    )
-                    _modified = (
-                        datetime.fromisoformat(meta_dict["modified_at"])
-                        if meta_dict.get("modified_at")
-                        else datetime.now(UTC)
-                    )
-                    self._kernel.sys_setattr(
-                        entry.path,
-                        entry_type=0,  # DT_REG upsert (re-create deleted entry)
-                        content_id=entry.original_hash,
-                        size=meta_dict.get("size", 0),
-                        version=meta_dict.get("version", 1),
-                        zone_id=meta_dict.get("zone_id", ROOT_ZONE_ID),
-                        modified_at_ms=int(_modified.timestamp() * 1000),
-                        created_at_ms=int(_created.timestamp() * 1000),
-                    )
-                    logger.debug(
-                        "Restored deleted file: path=%s hash=%s",
-                        entry.path,
-                        entry.original_hash,
-                    )
-            except Exception:
-                logger.exception(
-                    "Failed to rollback entry: path=%s txn=%s", entry.path, transaction_id
+                        result = self._kernel.sys_unlink(entry.path, context=_sys_ctx)
+                    except FileNotFoundError:
+                        removed = False
+                    else:
+                        removed = getattr(result, "hit", True)
+                    if removed is False and self._kernel.sys_stat(entry.path, zone_id) is not None:
+                        raise OSError(f"Rollback could not remove {entry.path}")
+                continue
+
+            if entry.original_metadata is not None:
+                restored = self._restore_metadata_from_snapshot(
+                    entry.path, entry.original_hash, entry.original_metadata
                 )
-
-        # Release CAS holds (original content no longer needs protection)
-        for entry in entries:
-            if entry.original_hash is not None:
-                try:
-                    self._cas_store.release(entry.original_hash)
-                except Exception:
-                    logger.warning(
-                        "Failed to release CAS hold during rollback: hash=%s txn=%s",
-                        entry.original_hash,
-                        transaction_id,
-                    )
-
-        # Update DB status
-        def _update_status() -> Any:
-            from nexus.storage.models.transaction_snapshot import TransactionSnapshotModel
-
-            with self._session_factory() as session:
-                model = session.get(TransactionSnapshotModel, transaction_id)
-                if model is not None:
-                    model.status = "rolled_back"
-                    model.completed_at = datetime.now(UTC)
-                    session.commit()
-                    session.refresh(model)
-                return model
-
-        updated = await asyncio.to_thread(_update_status)
-        self._registry.unregister(transaction_id)
-
-        logger.info("Transaction rolled back: txn=%s entries=%d", transaction_id, len(entries))
-        return _model_to_info(updated)
+                self._kernel.sys_setattr(
+                    entry.path,
+                    entry_type=0,
+                    content_id=restored.content_id,
+                    size=restored.size,
+                    version=restored.version,
+                    modified_at_ms=int(restored.modified_at.timestamp() * 1000)
+                    if restored.modified_at
+                    else None,
+                    created_at_ms=int(restored.created_at.timestamp() * 1000)
+                    if restored.created_at
+                    else None,
+                )
+            else:
+                current_stat = self._kernel.sys_stat(entry.path, zone_id)
+                self._kernel.sys_setattr(
+                    entry.path,
+                    entry_type=0,
+                    content_id=entry.original_hash,
+                    size=current_stat.get("size", 0) if current_stat else 0,
+                    version=current_stat.get("version", 1) if current_stat else 1,
+                    modified_at_ms=int(datetime.now(UTC).timestamp() * 1000),
+                )
 
     async def get_transaction(self, transaction_id: str) -> TransactionInfo | None:
         """Get transaction details by ID."""

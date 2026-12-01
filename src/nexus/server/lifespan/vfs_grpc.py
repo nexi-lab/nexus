@@ -232,7 +232,7 @@ class VFSGrpcServicer(vfs_pb2_grpc.NexusVFSServiceServicer):
         try:
             result = await self._dispatch(
                 "sys_read",
-                {"path": request.path},
+                {"path": request.path, "offset": int(request.offset)},
                 request.auth_token,
                 client_host=client_host,
             )

@@ -6,14 +6,16 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from nexus.contracts.exceptions import NexusError, ServiceUnavailableError
 from nexus.server.api.v2.routers.async_files import create_async_files_router
 from nexus.server.api.v2.routers.snapshots import router as snapshots_router
 from nexus.server.dependencies import get_auth_result
+from nexus.server.error_handlers import nexus_error_handler
 
 
 @pytest.fixture
 def http(snapshot_service):
-    fs = MagicMock(spec=["service", "sys_stat", "write", "sys_unlink"])
+    fs = MagicMock(spec=["service", "sys_stat", "read", "write", "sys_unlink"])
     fs.service.return_value = snapshot_service
     fs.sys_stat.return_value = None
     fs.write.return_value = {
@@ -24,6 +26,7 @@ def http(snapshot_service):
     }
     fs.sys_unlink.return_value = {"hit": True}
     app = FastAPI()
+    app.add_exception_handler(NexusError, nexus_error_handler)
     app.state.nexus_fs = fs
     app.include_router(snapshots_router)
     app.include_router(create_async_files_router(nexus_fs=fs), prefix="/files")
@@ -102,7 +105,6 @@ def test_finalization_conflict_and_unavailable_remain_distinct(http, monkeypatch
     from unittest.mock import AsyncMock
 
     from nexus.bricks.snapshot.errors import TransactionConflictError
-    from nexus.contracts.exceptions import ServiceUnavailableError
     from nexus.contracts.protocols.snapshot import ConflictInfo
 
     client, fs, _ = http
@@ -125,3 +127,18 @@ def test_finalization_conflict_and_unavailable_remain_distinct(http, monkeypatch
     finish.side_effect = ServiceUnavailableError("Participant unavailable")
     assert client.post(f"{url}/{txn}/{action}").status_code == 503
     assert client.get(f"{url}/{txn}").json()["status"] == "active"
+
+
+@pytest.mark.parametrize("operation", ["read", "write", "delete"])
+def test_file_service_unavailable_keeps_canonical_http_response(http, operation):
+    client, fs, _ = http
+    failure = ServiceUnavailableError("Participant unavailable")
+    if operation == "read":
+        fs.read.side_effect = failure
+        response = client.get("/files/read", params={"path": "/a"})
+    else:
+        txn = client.post("/api/v2/snapshots", json={}).json()["transaction_id"]
+        fs.sys_stat.side_effect = failure
+        response = mutate(client, operation, txn)
+    assert response.status_code == 503
+    assert response.json()["error"] == failure.error_type

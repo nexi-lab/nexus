@@ -27,6 +27,7 @@ from nexus.contracts.exceptions import (
     InvalidPathError,
     NexusFileNotFoundError,
     NexusPermissionError,
+    ServiceUnavailableError,
 )
 from nexus.contracts.metadata import DT_REG
 from nexus.core.path_utils import validate_path as _normalize_path
@@ -963,7 +964,7 @@ def create_async_files_router(
 
             return await _run_for_context(context, {"path": request.path, "zone": zone}, _work)
 
-        except HTTPException:
+        except (HTTPException, ServiceUnavailableError):
             raise
         except _PERMISSION_ERRORS as e:
             raise HTTPException(status_code=403, detail=str(e)) from e
@@ -1292,7 +1293,7 @@ def create_async_files_router(
             revision_fence.stamp(read_response)
             return read_response
 
-        except HTTPException:
+        except (HTTPException, ServiceUnavailableError):
             # Preserve explicit HTTP status codes (e.g., 400 transaction_id
             # required, 410 hash mismatch) — don't let the catch-all below
             # rewrite them as 500.
@@ -1647,7 +1648,7 @@ def create_async_files_router(
             stamp_revision(response, delete_response.revision)
             return delete_response
 
-        except HTTPException:
+        except (HTTPException, ServiceUnavailableError):
             raise
         except _PERMISSION_ERRORS as e:
             raise HTTPException(status_code=403, detail=str(e)) from e

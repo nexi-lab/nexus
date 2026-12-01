@@ -247,7 +247,7 @@ async def _finalize_snapshot(
             finalize = service.commit if action == "commit" else service.rollback
             info = await finalize(txn_id)
             return _to_response(info)
-        except HTTPException:
+        except (HTTPException, ServiceUnavailableError):
             raise
         except TransactionNotFoundError as e:
             raise HTTPException(status_code=404, detail=f"Transaction not found: {txn_id}") from e
@@ -269,8 +269,6 @@ async def _finalize_snapshot(
                     ],
                 },
             ) from e
-        except ServiceUnavailableError as e:
-            raise HTTPException(status_code=503, detail=str(e)) from e
         except Exception as e:
             logger.exception("Failed to %s transaction %s", action, txn_id)
             raise HTTPException(status_code=500, detail=f"Failed to {action} transaction") from e

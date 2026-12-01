@@ -175,8 +175,21 @@ class TestTrackWrite:
             original_metadata={"size": 100},
             new_hash="def456",
         )
-        # Session factory should have been called for the entry persist
-        assert mock_session_factory.call_count >= 2  # begin + track_write
+        from sqlalchemy import select
+
+        from nexus.storage.models.transaction_snapshot import (
+            SnapshotEntryModel,
+            TransactionSnapshotModel,
+        )
+
+        with mock_session_factory() as session:
+            assert session.get(TransactionSnapshotModel, info.transaction_id).entry_count == 1
+            entry = session.scalars(select(SnapshotEntryModel)).one()
+            assert (entry.transaction_id, entry.path, entry.new_hash) == (
+                info.transaction_id,
+                "/file.txt",
+                "def456",
+            )
 
     @pytest.mark.asyncio
     async def test_track_write_conflict_with_different_txn(

@@ -284,8 +284,9 @@ class TransactionalSnapshotService:
                     TransactionSnapshotModel.status == "active",
                 )
                 .values(entry_count=TransactionSnapshotModel.entry_count + 1)
+                .returning(TransactionSnapshotModel.entry_count)
             )
-            if session.execute(admission).rowcount == 0:
+            if session.scalar(admission) is None:
                 txn = session.get(TransactionSnapshotModel, transaction_id)
                 if txn is None:
                     raise TransactionNotFoundError(transaction_id)

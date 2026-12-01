@@ -128,8 +128,10 @@ def test_interrupted_remote_connect_drains_despite_service_cleanup_failure(
 
 
 def test_remote_connect_transfers_ownership_and_can_reconnect(
-    remote_peer: KernelClient, acquired_resources
+    remote_peer: KernelClient, acquired_resources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
+    operator_identity = tmp_path / "operator-identity"
+    monkeypatch.setenv("NEXUS_IDENTITY_DIR", str(operator_identity))
     kernels, transports = acquired_resources
     for attempt in range(2):
         filesystem = nexus.connect(remote_config(remote_peer))
@@ -150,6 +152,7 @@ def test_remote_connect_transfers_ownership_and_can_reconnect(
         assert process.poll() is not None
         assert kernel._transport is None
         assert ephemeral_dir is not None and not Path(ephemeral_dir).exists()
+        assert not (operator_identity / "identity.json").exists()
         assert remote_peer._transport.health_check()
 
 

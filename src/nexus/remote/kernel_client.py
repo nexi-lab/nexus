@@ -199,13 +199,9 @@ def _apply_storage_env(
     (operator-managed spawn).
     """
     if ephemeral_dir:
-        # Explicitly ephemeral kernel (":memory:"): all storage lives
-        # in a throwaway dir and ambient durable-namespace env must not
-        # leak in — an inherited metastore override would silently
-        # persist and cross-contaminate state the caller asked to be
-        # temporary. (Without a data dir the kernel would also default
-        # to a durable cwd-relative ./nexus-cluster-data.)
+        # The routing kernel's namespace and Node identity share its lifetime.
         env["NEXUS_DATA_DIR"] = ephemeral_dir
+        env["NEXUS_IDENTITY_DIR"] = str(Path(ephemeral_dir) / "identity")
         for name in _METASTORE_ENVS:
             env.pop(name, None)
         return

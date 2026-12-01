@@ -113,9 +113,10 @@ def test_explicit_redb_metadata_path_wins_over_ambient(tmp_path: Path) -> None:
 def test_ambient_env_passes_through_without_metadata_path() -> None:
     # Operator-managed spawn: no metadata_path means the ambient env is
     # the operator's contract — leave it alone.
-    env = {"NEXUS_METASTORE_PATH": "/operator/choice.redb"}
+    env = {"NEXUS_METASTORE_PATH": "/operator/choice.redb", "NEXUS_IDENTITY_DIR": "/operator/node"}
+    original = env.copy()
     _apply_storage_env(env, None)
-    assert env == {"NEXUS_METASTORE_PATH": "/operator/choice.redb"}
+    assert env == original
 
 
 def test_existing_directory_named_like_redb_is_data_dir(tmp_path: Path) -> None:
@@ -186,9 +187,11 @@ def test_ephemeral_strips_ambient_durable_env(tmp_path: Path) -> None:
     env = {
         "NEXUS_KERNEL_METASTORE_PATH": "/shared/namespace.redb",
         "NEXUS_METASTORE_PATH": "/shared/legacy.redb",
+        "NEXUS_IDENTITY_DIR": "/operator/node",
     }
     _apply_storage_env(env, None, None, ephemeral_dir=str(tmp_path))
     assert env["NEXUS_DATA_DIR"] == str(tmp_path)
+    assert env["NEXUS_IDENTITY_DIR"] == str(tmp_path / "identity")
     assert "NEXUS_KERNEL_METASTORE_PATH" not in env
     assert "NEXUS_METASTORE_PATH" not in env
 

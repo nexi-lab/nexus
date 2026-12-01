@@ -13,11 +13,12 @@ All endpoints require authentication and are scoped to the user's zone_id.
 
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
+from nexus.contracts.exceptions import ServiceUnavailableError
 from nexus.server.api.v2.dependencies import require_snapshot_service, require_zone_transaction
 from nexus.server.dependencies import get_operation_context, require_auth
 from nexus.server.zone_execution import run_zone_scoped
@@ -226,26 +227,28 @@ async def get_transaction(
     return await run_zone_scoped(_get_zone_registry(request), zone_id, _get)
 
 
-@router.post("/{txn_id}/commit", response_model=TransactionResponse)
-async def commit_transaction(
+async def _finalize_snapshot(
     request: Request,
-    txn_id: str = Path(..., min_length=1, max_length=36),
-    ctx: tuple[Any, str, str | None] = Depends(get_snapshot_context),
+    txn_id: str,
+    ctx: tuple[Any, str, str | None],
+    action: Literal["commit", "rollback"],
 ) -> TransactionResponse:
-    """Commit a transaction (with conflict detection)."""
     from nexus.bricks.snapshot.errors import (
         TransactionConflictError,
         TransactionNotActiveError,
         TransactionNotFoundError,
     )
 
-    snapshot_service, zone_id, _ = ctx
+    service, zone_id, _ = ctx
 
-    async def _commit() -> TransactionResponse:
-        await require_zone_transaction(snapshot_service, txn_id, zone_id)
+    async def finish() -> TransactionResponse:
         try:
-            info = await snapshot_service.commit(txn_id)
+            await require_zone_transaction(service, txn_id, zone_id)
+            finalize = service.commit if action == "commit" else service.rollback
+            info = await finalize(txn_id)
             return _to_response(info)
+        except HTTPException:
+            raise
         except TransactionNotFoundError as e:
             raise HTTPException(status_code=404, detail=f"Transaction not found: {txn_id}") from e
         except TransactionNotActiveError as e:
@@ -266,11 +269,23 @@ async def commit_transaction(
                     ],
                 },
             ) from e
+        except ServiceUnavailableError as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
         except Exception as e:
-            logger.error("Failed to commit transaction %s: %s", txn_id, e, exc_info=True)
-            raise HTTPException(status_code=500, detail="Failed to commit transaction") from e
+            logger.exception("Failed to %s transaction %s", action, txn_id)
+            raise HTTPException(status_code=500, detail=f"Failed to {action} transaction") from e
 
-    return await run_zone_scoped(_get_zone_registry(request), zone_id, _commit)
+    return await run_zone_scoped(_get_zone_registry(request), zone_id, finish)
+
+
+@router.post("/{txn_id}/commit", response_model=TransactionResponse)
+async def commit_transaction(
+    request: Request,
+    txn_id: str = Path(..., min_length=1, max_length=36),
+    ctx: tuple[Any, str, str | None] = Depends(get_snapshot_context),
+) -> TransactionResponse:
+    """Commit a transaction after checking for conflicts."""
+    return await _finalize_snapshot(request, txn_id, ctx, "commit")
 
 
 @router.post("/{txn_id}/rollback", response_model=TransactionResponse)
@@ -279,28 +294,8 @@ async def rollback_transaction(
     txn_id: str = Path(..., min_length=1, max_length=36),
     ctx: tuple[Any, str, str | None] = Depends(get_snapshot_context),
 ) -> TransactionResponse:
-    """Rollback a transaction to pre-transaction state."""
-    from nexus.bricks.snapshot.errors import (
-        TransactionNotActiveError,
-        TransactionNotFoundError,
-    )
-
-    snapshot_service, zone_id, _ = ctx
-
-    async def _rollback() -> TransactionResponse:
-        await require_zone_transaction(snapshot_service, txn_id, zone_id)
-        try:
-            info = await snapshot_service.rollback(txn_id)
-            return _to_response(info)
-        except TransactionNotFoundError as e:
-            raise HTTPException(status_code=404, detail=f"Transaction not found: {txn_id}") from e
-        except TransactionNotActiveError as e:
-            raise HTTPException(status_code=409, detail=str(e)) from e
-        except Exception as e:
-            logger.error("Failed to rollback transaction %s: %s", txn_id, e, exc_info=True)
-            raise HTTPException(status_code=500, detail="Failed to rollback transaction") from e
-
-    return await run_zone_scoped(_get_zone_registry(request), zone_id, _rollback)
+    """Roll back a transaction to its prior file state."""
+    return await _finalize_snapshot(request, txn_id, ctx, "rollback")
 
 
 @router.get("/{txn_id}/entries", response_model=list[SnapshotEntryResponse])

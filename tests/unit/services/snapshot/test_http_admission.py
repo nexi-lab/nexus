@@ -95,3 +95,33 @@ def test_snapshot_context_uses_authenticated_zone(http):
     auth.pop("zone_id")
     assert client.post("/api/v2/snapshots", json={}).status_code == 403
     fs.service.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["commit", "rollback"])
+def test_finalization_conflict_and_unavailable_remain_distinct(http, monkeypatch, action):
+    from unittest.mock import AsyncMock
+
+    from nexus.bricks.snapshot.errors import TransactionConflictError
+    from nexus.contracts.exceptions import ServiceUnavailableError
+    from nexus.contracts.protocols.snapshot import ConflictInfo
+
+    client, fs, _ = http
+    url = "/api/v2/snapshots"
+    txn = client.post(url, json={}).json()["transaction_id"]
+    conflict = ConflictInfo("/a", "snapshot", "replacement", "File changed")
+    finish = AsyncMock(side_effect=TransactionConflictError([conflict]))
+    service = fs.service.return_value
+    monkeypatch.setattr(service, action, finish)
+    response = client.post(f"{url}/{txn}/{action}")
+    assert response.status_code == 409
+    assert response.json()["detail"]["conflicts"] == [
+        {
+            "path": "/a",
+            "expected_hash": "snapshot",
+            "current_hash": "replacement",
+            "reason": "File changed",
+        }
+    ]
+    finish.side_effect = ServiceUnavailableError("Participant unavailable")
+    assert client.post(f"{url}/{txn}/{action}").status_code == 503
+    assert client.get(f"{url}/{txn}").json()["status"] == "active"

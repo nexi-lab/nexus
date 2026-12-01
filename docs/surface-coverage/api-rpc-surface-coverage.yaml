@@ -12563,7 +12563,7 @@ operations:
   transports:
     http:
       name: POST /api/v2/snapshots
-      source: src/nexus/server/api/v2/routers/snapshots.py:154
+      source: src/nexus/server/api/v2/routers/snapshots.py:155
   profiles:
     lite: unavailable
     sandbox: unavailable
@@ -12580,7 +12580,7 @@ operations:
   transports:
     http:
       name: GET /api/v2/snapshots/{txn_id}
-      source: src/nexus/server/api/v2/routers/snapshots.py:207
+      source: src/nexus/server/api/v2/routers/snapshots.py:208
   profiles:
     lite: unavailable
     sandbox: unavailable
@@ -12597,7 +12597,7 @@ operations:
   transports:
     http:
       name: POST /api/v2/snapshots/{txn_id}/commit
-      source: src/nexus/server/api/v2/routers/snapshots.py:229
+      source: src/nexus/server/api/v2/routers/snapshots.py:281
   profiles:
     lite: unavailable
     sandbox: unavailable
@@ -12614,7 +12614,7 @@ operations:
   transports:
     http:
       name: GET /api/v2/snapshots/{txn_id}/entries
-      source: src/nexus/server/api/v2/routers/snapshots.py:306
+      source: src/nexus/server/api/v2/routers/snapshots.py:301
   profiles:
     lite: unavailable
     sandbox: unavailable
@@ -12631,7 +12631,7 @@ operations:
   transports:
     http:
       name: POST /api/v2/snapshots/{txn_id}/rollback
-      source: src/nexus/server/api/v2/routers/snapshots.py:276
+      source: src/nexus/server/api/v2/routers/snapshots.py:291
   profiles:
     lite: unavailable
     sandbox: unavailable

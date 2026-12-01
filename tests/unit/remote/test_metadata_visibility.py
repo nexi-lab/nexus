@@ -24,6 +24,7 @@ def test_metadata_visibility_over_grpc() -> None:
         "applied_index": "9",
     }
     committed = {"reason": "CommittedNotVisible", "applied_index": "9"}
+    deadline = {"reason": "ReadBarrierTimeout"}
     calls: Counter[str] = Counter()
 
     class Server(vfs_pb2_grpc.NexusVFSServiceServicer):
@@ -32,10 +33,20 @@ def test_metadata_visibility_over_grpc() -> None:
             if request.path == "/recovered" and calls[request.path] == 2:
                 return vfs_pb2.StatResponse(path=request.path, found=True, size=17)
             if request.path != "/legacy":
+                reason = deadline if request.path == "/deadline" else read
                 context.set_trailing_metadata(
-                    (("nexus-visibility-bin", json.dumps(read).encode()),)
+                    (("nexus-visibility-bin", json.dumps(reason).encode()),)
                 )
             context.abort(grpc.StatusCode.UNAVAILABLE, "read visibility deadline")
+
+        def Read(self, request, context):
+            calls[request.path] += 1
+            return vfs_pb2.ReadResponse(
+                is_error=True,
+                error_payload=json.dumps(
+                    {"code": -32603, "message": "read expired", "data": deadline}
+                ).encode(),
+            )
 
         def Mkdir(self, request, context):
             calls[request.path] += 1
@@ -59,6 +70,10 @@ def test_metadata_visibility_over_grpc() -> None:
             with pytest.raises(RemoteMetadataVisibilityError) as lag:
                 client.sys_stat("/lag")
             assert lag.value.details == read
+            for operation in (client.sys_stat, client.sys_read):
+                with pytest.raises(RemoteMetadataVisibilityError) as timeout:
+                    operation("/deadline")
+                assert timeout.value.details == deadline
             with pytest.raises(RemoteMetadataVisibilityError) as receipt:
                 client.mkdir("/commit")
             assert receipt.value.details == committed
@@ -70,6 +85,7 @@ def test_metadata_visibility_over_grpc() -> None:
             assert calls == {
                 "/recovered": 2,
                 "/lag": 3,
+                "/deadline": 4,
                 "/commit": 1,
                 "/malformed": 1,
                 "/legacy": 3,

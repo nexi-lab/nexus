@@ -331,7 +331,7 @@ class RemoteConnectionError(RemoteFilesystemError):
 class RemoteMetadataVisibilityError(RemoteFilesystemError):
     """Metadata visibility receipt for one step of a remote filesystem request.
 
-    `details` contains the authority's reason and decimal-string indices.
+    `details` contains the authority's reason and any reported indices as decimal strings.
     """
 
     status_code = 503

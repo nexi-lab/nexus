@@ -37,7 +37,9 @@ def metadata_visibility_error(message: str, data: object) -> RemoteMetadataVisib
         return None
     reason = data.get("reason")
     fields: tuple[str, ...]
-    if reason == "ReplicaBehind":
+    if reason == "ReadBarrierTimeout":
+        fields = ()
+    elif reason == "ReplicaBehind":
         fields = ("required_index", "applied_index")
     elif reason == "CommittedNotVisible":
         fields = (

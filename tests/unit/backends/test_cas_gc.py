@@ -105,6 +105,47 @@ class TestGCReachability:
         # Should still exist — within grace period (just written)
         assert engine.content_exists(content_id)
 
+    @pytest.mark.parametrize(
+        "failure", ["namespace", "metadata", "manifest", "incomplete_manifest"]
+    )
+    def test_incomplete_mark_preserves_chunks_until_a_complete_pass(
+        self, engine: CASLocalBackend, monkeypatch: pytest.MonkeyPatch, failure: str
+    ) -> None:
+        engine._cdc.threshold = 1024
+        content = b"live chunk data" * 200
+        manifest = engine.write_content(content).content_id
+        orphan = engine.write_content(b"older unreferenced file").content_id
+        fs = FakeNexusFs()
+        fs.add("/live", manifest)
+        gc = CasGcService(engine, fs, grace_period=0)
+
+        def unavailable(*args, **kwargs):
+            raise OSError("temporarily unavailable")
+
+        original_fetch = engine._transport.fetch
+
+        def fetch(key, *args, **kwargs):
+            if key == engine._blob_key(manifest):
+                if failure == "manifest":
+                    raise OSError("temporarily unavailable")
+                return b'{"chunks":[]}', None
+            return original_fetch(key, *args, **kwargs)
+
+        with monkeypatch.context() as fault:
+            if failure == "namespace":
+                fault.setattr(fs, "sys_readdir", unavailable)
+            elif failure == "metadata":
+                fault.setattr(engine, "_read_meta", unavailable)
+            else:
+                fault.setattr(engine._transport, "fetch", fetch)
+            gc._collect()
+
+        assert engine.read_content(manifest) == content
+        assert engine.content_exists(orphan)
+        gc._collect()
+        assert not engine.content_exists(orphan)
+        assert engine.read_content(manifest) == content
+
     def test_gc_zero_grace_deletes_immediately(self, engine: CASLocalBackend) -> None:
         """grace_period=0 → delete unreferenced immediately."""
         result = engine.write_content(b"ephemeral")

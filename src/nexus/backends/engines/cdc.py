@@ -17,7 +17,6 @@ Storage structure:
     cas/
     ├── ab/cd/
     │   ├── abcd1234...         # Single-blob OR chunk content
-    │   ├── abcd1234...meta     # Metadata: {"is_chunk": true}
     │   ├── 5678efgh...         # Chunked manifest (JSON)
     │   └── 5678efgh...meta     # {"is_chunked_manifest": true, "chunk_count": N}
 """
@@ -299,10 +298,6 @@ class CDCEngine:
 
         if not deduped:
             b._transport.store(key, chunk_bytes)
-
-        # Write .meta with is_chunk flag (for GC to identify chunks)
-        meta: dict[str, Any] = {"size": len(chunk_bytes), "is_chunk": True}
-        b._write_meta(chunk_hash, meta)
 
         return chunk_hash, deduped
 

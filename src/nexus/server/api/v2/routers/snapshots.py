@@ -12,13 +12,21 @@ All endpoints require authentication and are scoped to the user's zone_id.
 """
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
+from nexus.bricks.snapshot.errors import (
+    TransactionConflictError,
+    TransactionNotActiveError,
+    TransactionNotFoundError,
+)
 from nexus.contracts.constants import ROOT_ZONE_ID
+from nexus.contracts.exceptions import ServiceUnavailableError
 from nexus.server.zone_execution import run_zone_scoped
 
 logger = logging.getLogger(__name__)
@@ -164,6 +172,33 @@ def _entry_to_response(entry: Any) -> SnapshotEntryResponse:
     )
 
 
+@contextmanager
+def _snapshot_errors(failure: str, txn_id: str | None = None) -> Iterator[None]:
+    """Translate snapshot outcomes and let the application's availability handler respond."""
+    try:
+        yield
+    except (HTTPException, ServiceUnavailableError):
+        raise
+    except TransactionNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except TransactionNotActiveError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except TransactionConflictError as error:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": str(error),
+                "conflicts": [
+                    ConflictResponse.model_validate(c, from_attributes=True).model_dump()
+                    for c in error.conflicts
+                ],
+            },
+        ) from error
+    except Exception as error:
+        logger.exception("%s", failure, extra={"transaction_id": txn_id})
+        raise HTTPException(status_code=500, detail=failure) from error
+
+
 def _get_zone_registry(request: Request) -> Any | None:
     return getattr(request.app.state, "zone_registry", None)
 
@@ -183,7 +218,7 @@ async def begin_transaction(
     snapshot_service, zone_id, agent_id = ctx
 
     async def _begin() -> TransactionResponse:
-        try:
+        with _snapshot_errors("Failed to begin transaction"):
             info = await snapshot_service.begin(
                 zone_id=zone_id,
                 agent_id=agent_id,
@@ -191,9 +226,6 @@ async def begin_transaction(
                 ttl_seconds=body.ttl_seconds,
             )
             return _to_response(info)
-        except Exception as e:
-            logger.error("Failed to begin transaction: %s", e, exc_info=True)
-            raise HTTPException(status_code=500, detail="Failed to begin transaction") from e
 
     return await run_zone_scoped(_get_zone_registry(request), zone_id, _begin)
 
@@ -209,7 +241,7 @@ async def list_transactions(
     snapshot_service, zone_id, _ = ctx
 
     async def _list() -> TransactionListResponse:
-        try:
+        with _snapshot_errors("Failed to list transactions"):
             transactions = await snapshot_service.list_transactions(
                 zone_id=zone_id,
                 status=status,
@@ -219,9 +251,6 @@ async def list_transactions(
                 transactions=[_to_response(t) for t in transactions],
                 count=len(transactions),
             )
-        except Exception as e:
-            logger.error("Failed to list transactions: %s", e, exc_info=True)
-            raise HTTPException(status_code=500, detail="Failed to list transactions") from e
 
     return await run_zone_scoped(_get_zone_registry(request), zone_id, _list)
 
@@ -248,14 +277,9 @@ async def get_transaction(
     snapshot_service, zone_id, _ = ctx
 
     async def _get() -> TransactionResponse:
-        try:
+        with _snapshot_errors("Failed to get transaction", txn_id):
             info = await _verify_zone_ownership(snapshot_service, txn_id, zone_id)
             return _to_response(info)
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error("Failed to get transaction %s: %s", txn_id, e, exc_info=True)
-            raise HTTPException(status_code=500, detail="Failed to get transaction") from e
 
     return await run_zone_scoped(_get_zone_registry(request), zone_id, _get)
 
@@ -267,42 +291,13 @@ async def commit_transaction(
     ctx: tuple[Any, str, str | None] = Depends(get_snapshot_context),
 ) -> TransactionResponse:
     """Commit a transaction (with conflict detection)."""
-    from nexus.bricks.snapshot.errors import (
-        TransactionConflictError,
-        TransactionNotActiveError,
-        TransactionNotFoundError,
-    )
-
     snapshot_service, zone_id, _ = ctx
 
     async def _commit() -> TransactionResponse:
         await _verify_zone_ownership(snapshot_service, txn_id, zone_id)
-        try:
+        with _snapshot_errors("Failed to commit transaction", txn_id):
             info = await snapshot_service.commit(txn_id)
             return _to_response(info)
-        except TransactionNotFoundError as e:
-            raise HTTPException(status_code=404, detail=f"Transaction not found: {txn_id}") from e
-        except TransactionNotActiveError as e:
-            raise HTTPException(status_code=409, detail=str(e)) from e
-        except TransactionConflictError as e:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "message": str(e),
-                    "conflicts": [
-                        {
-                            "path": c.path,
-                            "expected_hash": c.expected_hash,
-                            "current_hash": c.current_hash,
-                            "reason": c.reason,
-                        }
-                        for c in e.conflicts
-                    ],
-                },
-            ) from e
-        except Exception as e:
-            logger.error("Failed to commit transaction %s: %s", txn_id, e, exc_info=True)
-            raise HTTPException(status_code=500, detail="Failed to commit transaction") from e
 
     return await run_zone_scoped(_get_zone_registry(request), zone_id, _commit)
 
@@ -314,25 +309,13 @@ async def rollback_transaction(
     ctx: tuple[Any, str, str | None] = Depends(get_snapshot_context),
 ) -> TransactionResponse:
     """Rollback a transaction to pre-transaction state."""
-    from nexus.bricks.snapshot.errors import (
-        TransactionNotActiveError,
-        TransactionNotFoundError,
-    )
-
     snapshot_service, zone_id, _ = ctx
 
     async def _rollback() -> TransactionResponse:
         await _verify_zone_ownership(snapshot_service, txn_id, zone_id)
-        try:
+        with _snapshot_errors("Failed to rollback transaction", txn_id):
             info = await snapshot_service.rollback(txn_id)
             return _to_response(info)
-        except TransactionNotFoundError as e:
-            raise HTTPException(status_code=404, detail=f"Transaction not found: {txn_id}") from e
-        except TransactionNotActiveError as e:
-            raise HTTPException(status_code=409, detail=str(e)) from e
-        except Exception as e:
-            logger.error("Failed to rollback transaction %s: %s", txn_id, e, exc_info=True)
-            raise HTTPException(status_code=500, detail="Failed to rollback transaction") from e
 
     return await run_zone_scoped(_get_zone_registry(request), zone_id, _rollback)
 
@@ -348,13 +331,8 @@ async def list_entries(
 
     async def _entries() -> list[SnapshotEntryResponse]:
         await _verify_zone_ownership(snapshot_service, txn_id, zone_id)
-        try:
+        with _snapshot_errors("Failed to list entries", txn_id):
             entries = await snapshot_service.list_entries(txn_id)
             return [_entry_to_response(e) for e in entries]
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error("Failed to list entries for %s: %s", txn_id, e, exc_info=True)
-            raise HTTPException(status_code=500, detail="Failed to list entries") from e
 
     return await run_zone_scoped(_get_zone_registry(request), zone_id, _entries)

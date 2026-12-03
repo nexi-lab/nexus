@@ -12,7 +12,7 @@ import inspect
 import json
 import logging
 from collections.abc import Awaitable, Callable, Iterator
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
@@ -27,6 +27,7 @@ from nexus.contracts.exceptions import (
     InvalidPathError,
     NexusFileNotFoundError,
     NexusPermissionError,
+    ServiceUnavailableError,
 )
 from nexus.contracts.metadata import DT_REG
 from nexus.core.path_utils import validate_path as _normalize_path
@@ -41,6 +42,7 @@ from nexus.server.api.v2._revision_fence import (
     stamp_revision,
 )
 from nexus.server.api.v2._zone_scoped_fs import zone_scoped_fs
+from nexus.server.api.v2.dependencies import require_snapshot_service, require_zone_transaction
 from nexus.server.api.v2.routers._index_on_write import (
     IndexOnWrite,
     WriteIndexResult,
@@ -52,6 +54,9 @@ from nexus.server.api.v2.routers._index_on_write import (
     require_search_daemon,
 )
 from nexus.server.zone_execution import context_for_target_zone, run_zone_scoped
+
+if TYPE_CHECKING:
+    from nexus.contracts.protocols.snapshot import SnapshotServiceProtocol
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -204,6 +209,46 @@ async def _call_sync_or_async(callable_obj: Any, /, *args: Any, **kwargs: Any) -
 
     value = await asyncio.to_thread(callable_obj, *args, **kwargs)
     return await _maybe_await(value)
+
+
+class _SnapshotChange(NamedTuple):
+    service: "SnapshotServiceProtocol"
+    transaction_id: str
+    path: str
+    original_hash: str | None
+    original_metadata: dict[str, Any] | None
+
+
+async def _prepare_snapshot_change(
+    request: Request, fs: Any, transaction_id: str, path: str, context: Any
+) -> _SnapshotChange:
+    service = require_snapshot_service(request, fs)
+    info = await require_zone_transaction(service, transaction_id, context.zone_id)
+    if info.status != "active":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Transaction {transaction_id} is not active (status={info.status})",
+        )
+    path = _normalize_path(path)
+    service.validate_path_available(transaction_id, path)
+    try:
+        original = await _call_sync_or_async(fs.sys_stat, path, context=context)
+    except FileNotFoundError:
+        original = None
+    if original is None:
+        return _SnapshotChange(service, transaction_id, path, None, None)
+    return _SnapshotChange(
+        service,
+        transaction_id,
+        path,
+        original.get("content_id"),
+        {
+            "size": original.get("size"),
+            "version": original.get("version"),
+            "modified_at_ms": original.get("modified_at_ms"),
+            "backend_name": original.get("backend_name"),
+        },
+    )
 
 
 def _entry_path(entry: Any) -> str | None:
@@ -767,36 +812,13 @@ def create_async_files_router(
                     else None
                 )
 
-                # Snapshot tracking setup: validate conflict + capture original state BEFORE write
-                _ss = None
-                _norm_path: str | None = None
-                _original_hash: str | None = None
-                _original_metadata: dict[str, Any] | None = None
-                if transaction_id:
-                    _ss = fs.service("snapshot_service") if hasattr(fs, "service") else None
-                    if _ss is not None:
-                        _norm_path = _normalize_path(request.path)
-                        _ss.validate_path_available(transaction_id, _norm_path)
-                        # Capture original state for rollback
-                        try:
-                            _orig_meta = await _call_sync_or_async(
-                                fs.sys_stat, _norm_path, context=context
-                            )
-                            if _orig_meta:
-                                _original_hash = _orig_meta.get("content_id")
-                                _original_metadata = {
-                                    "size": _orig_meta.get("size"),
-                                    "version": _orig_meta.get("version"),
-                                    "modified_at_ms": _orig_meta.get("modified_at_ms"),
-                                    "backend_name": _orig_meta.get("backend_name"),
-                                }
-                        except Exception:
-                            _original_hash = None
-                    else:
-                        logger.warning(
-                            "txn track: snapshot_service unavailable, skipping txn=%s",
-                            transaction_id,
-                        )
+                change = (
+                    await _prepare_snapshot_change(
+                        http_request, fs, transaction_id, request.path, context
+                    )
+                    if transaction_id is not None
+                    else None
+                )
 
                 # Decode content based on encoding
                 if request.encoding == "base64":
@@ -884,19 +906,20 @@ def create_async_files_router(
                 # Track write in transaction AFTER successful write.
                 # Skip if _write_internal already tracked it (path already in registry).
                 if (
-                    _ss is not None
-                    and _norm_path is not None
-                    and _ss._registry.get_transaction_for_path(_norm_path) != transaction_id
+                    change is not None
+                    and change.service.is_tracked(change.path) != change.transaction_id
                 ):
                     try:
-                        _ss.track_write(
-                            transaction_id=transaction_id,
-                            path=_norm_path,
-                            original_hash=_original_hash,
-                            original_metadata=_original_metadata,
+                        change.service.track_write(
+                            transaction_id=change.transaction_id,
+                            path=change.path,
+                            original_hash=change.original_hash,
+                            original_metadata=change.original_metadata,
                             new_hash=result.get("content_id"),
                         )
-                        logger.info("txn tracked write: txn=%s path=%s", transaction_id, _norm_path)
+                        logger.info(
+                            "txn tracked write: txn=%s path=%s", transaction_id, change.path
+                        )
                     except Exception as _track_err:
                         logger.warning("txn track write failed: %s", _track_err)
 
@@ -941,7 +964,7 @@ def create_async_files_router(
 
             return await _run_for_context(context, {"path": request.path, "zone": zone}, _work)
 
-        except HTTPException:
+        except (HTTPException, ServiceUnavailableError):
             raise
         except _PERMISSION_ERRORS as e:
             raise HTTPException(status_code=403, detail=str(e)) from e
@@ -1042,22 +1065,8 @@ def create_async_files_router(
                             status_code=400,
                             detail="transaction_id is required when version is specified",
                         )
-                    # --- Zone-ownership check (mirrors snapshots router) ---
-                    _snap_svc = getattr(request.app.state, "transactional_snapshot_service", None)
-                    if _snap_svc is None:
-                        _snap_svc = getattr(fs, "_snapshot_service", None)
-                    if _snap_svc is None:
-                        raise HTTPException(
-                            status_code=503, detail="Snapshot service not available"
-                        )
-                    from nexus.contracts.constants import ROOT_ZONE_ID as _ROOT_ZONE_ID
-
-                    _caller_zone = getattr(context, "zone_id", None) or _ROOT_ZONE_ID
-                    _txn_info = await _snap_svc.get_transaction(transaction_id)
-                    if _txn_info is None or _txn_info.zone_id != _caller_zone:
-                        raise HTTPException(
-                            status_code=404, detail=f"Transaction not found: {transaction_id}"
-                        )
+                    _snap_svc = require_snapshot_service(request, fs)
+                    await require_zone_transaction(_snap_svc, transaction_id, context.zone_id)
                     # --- Validate hash belongs to path in this transaction ---
                     _entries = await _snap_svc.list_entries(transaction_id)
                     _matched_entry: Any = None
@@ -1284,7 +1293,7 @@ def create_async_files_router(
             revision_fence.stamp(read_response)
             return read_response
 
-        except HTTPException:
+        except (HTTPException, ServiceUnavailableError):
             # Preserve explicit HTTP status codes (e.g., 400 transaction_id
             # required, 410 hash mismatch) — don't let the catch-all below
             # rewrite them as 500.
@@ -1569,6 +1578,7 @@ def create_async_files_router(
 
     @router.delete("/delete", response_model=DeleteResponse)
     async def delete_file(
+        http_request: Request,
         response: Response,
         path: str = Query(..., description="Path to delete"),
         transaction_id: str | None = Query(
@@ -1601,45 +1611,26 @@ def create_async_files_router(
             async def _work() -> DeleteResponse:
                 fs = await _get_fs(context)
 
-                _ss = None
-                _norm_path: str | None = None
-                _original_hash: str | None = None
-                _original_metadata: dict[str, Any] | None = None
-                if transaction_id:
-                    _ss = fs.service("snapshot_service") if hasattr(fs, "service") else None
-                    if _ss is not None:
-                        _norm_path = _normalize_path(path)
-                        _ss.validate_path_available(transaction_id, _norm_path)
-                        try:
-                            _orig_meta = await _call_sync_or_async(
-                                fs.sys_stat, _norm_path, context=context
-                            )
-                            if _orig_meta:
-                                _original_hash = _orig_meta.get("content_id")
-                                _original_metadata = {
-                                    "size": _orig_meta.get("size"),
-                                    "version": _orig_meta.get("version"),
-                                    "modified_at_ms": _orig_meta.get("modified_at_ms"),
-                                    "backend_name": _orig_meta.get("backend_name"),
-                                }
-                        except Exception:
-                            _original_hash = None
+                change = (
+                    await _prepare_snapshot_change(http_request, fs, transaction_id, path, context)
+                    if transaction_id is not None
+                    else None
+                )
 
                 unlink_result = await _call_sync_or_async(
                     fs.sys_unlink, path, recursive=recursive, context=context
                 )
 
                 if (
-                    _ss is not None
-                    and _norm_path is not None
-                    and _ss._registry.get_transaction_for_path(_norm_path) != transaction_id
+                    change is not None
+                    and change.service.is_tracked(change.path) != change.transaction_id
                 ):
                     try:
-                        _ss.track_delete(
-                            transaction_id=transaction_id,
-                            path=_norm_path,
-                            original_hash=_original_hash,
-                            original_metadata=_original_metadata,
+                        change.service.track_delete(
+                            transaction_id=change.transaction_id,
+                            path=change.path,
+                            original_hash=change.original_hash,
+                            original_metadata=change.original_metadata,
                         )
                     except Exception as _track_err:
                         logger.warning("txn track delete failed: %s", _track_err)
@@ -1657,6 +1648,8 @@ def create_async_files_router(
             stamp_revision(response, delete_response.revision)
             return delete_response
 
+        except (HTTPException, ServiceUnavailableError):
+            raise
         except _PERMISSION_ERRORS as e:
             raise HTTPException(status_code=403, detail=str(e)) from e
         except NexusFileNotFoundError as e:

@@ -13,12 +13,14 @@ All endpoints require authentication and are scoped to the user's zone_id.
 
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
-from nexus.contracts.constants import ROOT_ZONE_ID
+from nexus.contracts.exceptions import ServiceUnavailableError
+from nexus.server.api.v2.dependencies import require_snapshot_service, require_zone_transaction
+from nexus.server.dependencies import get_operation_context, require_auth
 from nexus.server.zone_execution import run_zone_scoped
 
 logger = logging.getLogger(__name__)
@@ -90,40 +92,17 @@ class CommitErrorResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-async def get_snapshot_context(request: Request) -> tuple[Any, str, str | None]:
-    """FastAPI dependency: get snapshot service + auth context from request."""
-    nexus_fs = getattr(request.app.state, "nexus_fs", None)
-    if nexus_fs is None:
+async def get_snapshot_context(
+    request: Request, auth: dict[str, Any] = Depends(require_auth)
+) -> tuple[Any, str, str | None]:
+    """Resolve the transaction owner within the authenticated request's zone."""
+    context = get_operation_context(auth)
+    if context.zone_id is None:
+        raise HTTPException(status_code=403, detail="Snapshot access requires a zone")
+    fs = getattr(request.app.state, "nexus_fs", None)
+    if fs is None:
         raise HTTPException(status_code=503, detail="NexusFS not initialized")
-
-    # Check app.state first (wired by lifespan), then fall back to nexus_fs attr
-    snapshot_service = getattr(request.app.state, "transactional_snapshot_service", None)
-    if snapshot_service is None:
-        snapshot_service = getattr(nexus_fs, "_snapshot_service", None)
-    if snapshot_service is None:
-        raise HTTPException(status_code=503, detail="Snapshot service not available")
-
-    zone_id = ROOT_ZONE_ID
-    agent_id = None
-
-    # Resolve auth directly (can't use Depends() in manual dependency functions)
-    from nexus.server.dependencies import resolve_auth
-
-    try:
-        auth_result = await resolve_auth(
-            app_state=request.app.state,
-            authorization=request.headers.get("Authorization"),
-            x_agent_id=request.headers.get("X-Agent-ID"),
-            x_nexus_subject=request.headers.get("X-Nexus-Subject"),
-            x_nexus_zone_id=request.headers.get("X-Nexus-Zone-ID"),
-        )
-        if auth_result:
-            zone_id = auth_result.get("zone_id", ROOT_ZONE_ID)
-            agent_id = auth_result.get("agent_id")
-    except Exception:
-        pass  # Auth is optional for listing snapshots
-
-    return snapshot_service, zone_id, agent_id
+    return require_snapshot_service(request, fs), context.zone_id, context.agent_id
 
 
 # ---------------------------------------------------------------------------
@@ -226,18 +205,6 @@ async def list_transactions(
     return await run_zone_scoped(_get_zone_registry(request), zone_id, _list)
 
 
-async def _verify_zone_ownership(snapshot_service: Any, txn_id: str, zone_id: str) -> Any:
-    """Verify transaction exists and belongs to the caller's zone.
-
-    Returns the TransactionInfo if valid, raises 404 otherwise.
-    Prevents cross-zone transaction access (CRITICAL-1 fix).
-    """
-    info = await snapshot_service.get_transaction(txn_id)
-    if info is None or info.zone_id != zone_id:
-        raise HTTPException(status_code=404, detail=f"Transaction not found: {txn_id}")
-    return info
-
-
 @router.get("/{txn_id}", response_model=TransactionResponse)
 async def get_transaction(
     request: Request,
@@ -249,7 +216,7 @@ async def get_transaction(
 
     async def _get() -> TransactionResponse:
         try:
-            info = await _verify_zone_ownership(snapshot_service, txn_id, zone_id)
+            info = await require_zone_transaction(snapshot_service, txn_id, zone_id)
             return _to_response(info)
         except HTTPException:
             raise
@@ -260,26 +227,28 @@ async def get_transaction(
     return await run_zone_scoped(_get_zone_registry(request), zone_id, _get)
 
 
-@router.post("/{txn_id}/commit", response_model=TransactionResponse)
-async def commit_transaction(
+async def _finalize_snapshot(
     request: Request,
-    txn_id: str = Path(..., min_length=1, max_length=36),
-    ctx: tuple[Any, str, str | None] = Depends(get_snapshot_context),
+    txn_id: str,
+    ctx: tuple[Any, str, str | None],
+    action: Literal["commit", "rollback"],
 ) -> TransactionResponse:
-    """Commit a transaction (with conflict detection)."""
     from nexus.bricks.snapshot.errors import (
         TransactionConflictError,
         TransactionNotActiveError,
         TransactionNotFoundError,
     )
 
-    snapshot_service, zone_id, _ = ctx
+    service, zone_id, _ = ctx
 
-    async def _commit() -> TransactionResponse:
-        await _verify_zone_ownership(snapshot_service, txn_id, zone_id)
+    async def finish() -> TransactionResponse:
         try:
-            info = await snapshot_service.commit(txn_id)
+            await require_zone_transaction(service, txn_id, zone_id)
+            finalize = service.commit if action == "commit" else service.rollback
+            info = await finalize(txn_id)
             return _to_response(info)
+        except (HTTPException, ServiceUnavailableError):
+            raise
         except TransactionNotFoundError as e:
             raise HTTPException(status_code=404, detail=f"Transaction not found: {txn_id}") from e
         except TransactionNotActiveError as e:
@@ -301,10 +270,20 @@ async def commit_transaction(
                 },
             ) from e
         except Exception as e:
-            logger.error("Failed to commit transaction %s: %s", txn_id, e, exc_info=True)
-            raise HTTPException(status_code=500, detail="Failed to commit transaction") from e
+            logger.exception("Failed to %s transaction %s", action, txn_id)
+            raise HTTPException(status_code=500, detail=f"Failed to {action} transaction") from e
 
-    return await run_zone_scoped(_get_zone_registry(request), zone_id, _commit)
+    return await run_zone_scoped(_get_zone_registry(request), zone_id, finish)
+
+
+@router.post("/{txn_id}/commit", response_model=TransactionResponse)
+async def commit_transaction(
+    request: Request,
+    txn_id: str = Path(..., min_length=1, max_length=36),
+    ctx: tuple[Any, str, str | None] = Depends(get_snapshot_context),
+) -> TransactionResponse:
+    """Commit a transaction after checking for conflicts."""
+    return await _finalize_snapshot(request, txn_id, ctx, "commit")
 
 
 @router.post("/{txn_id}/rollback", response_model=TransactionResponse)
@@ -313,28 +292,8 @@ async def rollback_transaction(
     txn_id: str = Path(..., min_length=1, max_length=36),
     ctx: tuple[Any, str, str | None] = Depends(get_snapshot_context),
 ) -> TransactionResponse:
-    """Rollback a transaction to pre-transaction state."""
-    from nexus.bricks.snapshot.errors import (
-        TransactionNotActiveError,
-        TransactionNotFoundError,
-    )
-
-    snapshot_service, zone_id, _ = ctx
-
-    async def _rollback() -> TransactionResponse:
-        await _verify_zone_ownership(snapshot_service, txn_id, zone_id)
-        try:
-            info = await snapshot_service.rollback(txn_id)
-            return _to_response(info)
-        except TransactionNotFoundError as e:
-            raise HTTPException(status_code=404, detail=f"Transaction not found: {txn_id}") from e
-        except TransactionNotActiveError as e:
-            raise HTTPException(status_code=409, detail=str(e)) from e
-        except Exception as e:
-            logger.error("Failed to rollback transaction %s: %s", txn_id, e, exc_info=True)
-            raise HTTPException(status_code=500, detail="Failed to rollback transaction") from e
-
-    return await run_zone_scoped(_get_zone_registry(request), zone_id, _rollback)
+    """Roll back a transaction to its prior file state."""
+    return await _finalize_snapshot(request, txn_id, ctx, "rollback")
 
 
 @router.get("/{txn_id}/entries", response_model=list[SnapshotEntryResponse])
@@ -347,7 +306,7 @@ async def list_entries(
     snapshot_service, zone_id, _ = ctx
 
     async def _entries() -> list[SnapshotEntryResponse]:
-        await _verify_zone_ownership(snapshot_service, txn_id, zone_id)
+        await require_zone_transaction(snapshot_service, txn_id, zone_id)
         try:
             entries = await snapshot_service.list_entries(txn_id)
             return [_entry_to_response(e) for e in entries]

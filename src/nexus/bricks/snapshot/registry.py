@@ -45,9 +45,7 @@ class TransactionRegistry:
                 return False
 
             self._path_to_txn[path] = transaction_id
-            paths = self._by_txn_id.get(transaction_id)
-            if paths is not None:
-                paths.add(path)
+            self._by_txn_id.setdefault(transaction_id, set()).add(path)
             return True
 
     def get_transaction_for_path(self, path: str) -> str | None:

@@ -1,66 +1,17 @@
 """Shared fixtures for snapshot service tests (Issue #1752)."""
 
-from typing import Any
+from collections.abc import Iterator
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 from nexus.bricks.snapshot.registry import TransactionRegistry
 from nexus.bricks.snapshot.service import TransactionalSnapshotService
 from nexus.contracts.metadata import FileMetadata
-
-
-class FakeSession:
-    """Minimal session mock that supports context manager and basic operations."""
-
-    def __init__(self, store: dict[str, Any] | None = None) -> None:
-        self._store: dict[str, Any] = store if store is not None else {}
-        self._pending: list[Any] = []
-
-    def __enter__(self) -> "FakeSession":
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        pass
-
-    def add(self, obj: Any) -> None:
-        self._pending.append(obj)
-
-    def get(self, model_class: type, pk: str) -> Any:
-        return self._store.get(pk)
-
-    def commit(self) -> None:
-        for obj in self._pending:
-            pk_attr = (
-                "transaction_id"
-                if hasattr(obj, "transaction_id")
-                and hasattr(obj, "status")
-                and not hasattr(obj, "entry_id")
-                else "entry_id"
-            )
-            pk = getattr(obj, pk_attr, None)
-            if pk:
-                self._store[pk] = obj
-        self._pending.clear()
-
-    def refresh(self, obj: Any) -> None:
-        pass
-
-    def execute(self, stmt: Any) -> Any:
-        return FakeResult([])
-
-
-class FakeResult:
-    """Minimal result mock for SQLAlchemy queries."""
-
-    def __init__(self, items: list[Any]) -> None:
-        self._items = items
-
-    def scalars(self) -> "FakeResult":
-        return self
-
-    def all(self) -> list[Any]:
-        return self._items
+from nexus.storage.models.transaction_snapshot import SnapshotEntryModel, TransactionSnapshotModel
 
 
 @pytest.fixture
@@ -81,11 +32,14 @@ def mock_metadata_store() -> MagicMock:
 
 
 @pytest.fixture
-def mock_session_factory() -> MagicMock:
-    """Mock session factory that returns FakeSession."""
-    session = FakeSession()
-    factory = MagicMock(return_value=session)
-    return factory
+def mock_session_factory(tmp_path: Path) -> Iterator[MagicMock]:
+    engine = create_engine(f"sqlite:///{tmp_path / 'snapshot.db'}")
+    try:
+        for table in (TransactionSnapshotModel.__table__, SnapshotEntryModel.__table__):
+            table.create(engine)
+        yield MagicMock(wraps=sessionmaker(engine))
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture

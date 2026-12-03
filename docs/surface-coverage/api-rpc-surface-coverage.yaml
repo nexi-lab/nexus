@@ -1776,7 +1776,7 @@ operations:
   transports:
     http:
       name: POST /batch/read
-      source: src/nexus/server/api/v2/routers/async_files.py:2205
+      source: src/nexus/server/api/v2/routers/async_files.py:2198
   profiles:
     lite: supported
     sandbox: unavailable
@@ -1795,7 +1795,7 @@ operations:
   transports:
     http:
       name: POST /batch/write
-      source: src/nexus/server/api/v2/routers/async_files.py:2119
+      source: src/nexus/server/api/v2/routers/async_files.py:2112
   profiles:
     lite: supported
     sandbox: unavailable
@@ -1814,7 +1814,7 @@ operations:
   transports:
     http:
       name: POST /copy
-      source: src/nexus/server/api/v2/routers/async_files.py:2410
+      source: src/nexus/server/api/v2/routers/async_files.py:2403
   profiles:
     lite: supported
     sandbox: unavailable
@@ -1833,7 +1833,7 @@ operations:
   transports:
     http:
       name: POST /copy-bulk
-      source: src/nexus/server/api/v2/routers/async_files.py:2520
+      source: src/nexus/server/api/v2/routers/async_files.py:2513
   profiles:
     lite: supported
     sandbox: unavailable
@@ -1852,7 +1852,7 @@ operations:
   transports:
     http:
       name: DELETE /delete
-      source: src/nexus/server/api/v2/routers/async_files.py:1570
+      source: src/nexus/server/api/v2/routers/async_files.py:1579
   profiles:
     lite: supported
     sandbox: unavailable
@@ -1870,7 +1870,7 @@ operations:
   transports:
     http:
       name: GET /exists
-      source: src/nexus/server/api/v2/routers/async_files.py:1682
+      source: src/nexus/server/api/v2/routers/async_files.py:1675
   profiles:
     lite: supported
     sandbox: unavailable
@@ -1888,7 +1888,7 @@ operations:
   transports:
     http:
       name: GET /glob
-      source: src/nexus/server/api/v2/routers/async_files.py:2599
+      source: src/nexus/server/api/v2/routers/async_files.py:2592
   profiles:
     lite: supported
     sandbox: unavailable
@@ -1906,7 +1906,7 @@ operations:
   transports:
     http:
       name: GET /grep
-      source: src/nexus/server/api/v2/routers/async_files.py:2658
+      source: src/nexus/server/api/v2/routers/async_files.py:2651
   profiles:
     lite: supported
     sandbox: unavailable
@@ -1925,7 +1925,7 @@ operations:
   transports:
     http:
       name: GET /list
-      source: src/nexus/server/api/v2/routers/async_files.py:1719
+      source: src/nexus/server/api/v2/routers/async_files.py:1712
   profiles:
     lite: supported
     sandbox: unavailable
@@ -1943,7 +1943,7 @@ operations:
   transports:
     http:
       name: GET /md-structure
-      source: src/nexus/server/api/v2/routers/async_files.py:1472
+      source: src/nexus/server/api/v2/routers/async_files.py:1481
   profiles:
     lite: supported
     sandbox: unavailable
@@ -1961,7 +1961,7 @@ operations:
   transports:
     http:
       name: GET /metadata
-      source: src/nexus/server/api/v2/routers/async_files.py:2015
+      source: src/nexus/server/api/v2/routers/async_files.py:2008
   profiles:
     lite: supported
     sandbox: unavailable
@@ -1979,7 +1979,7 @@ operations:
   transports:
     http:
       name: POST /mkdir
-      source: src/nexus/server/api/v2/routers/async_files.py:1971
+      source: src/nexus/server/api/v2/routers/async_files.py:1964
   profiles:
     lite: supported
     sandbox: unavailable
@@ -1997,7 +1997,7 @@ operations:
   transports:
     http:
       name: GET /read
-      source: src/nexus/server/api/v2/routers/async_files.py:960
+      source: src/nexus/server/api/v2/routers/async_files.py:983
   profiles:
     lite: supported
     sandbox: unavailable
@@ -2015,7 +2015,7 @@ operations:
   transports:
     http:
       name: GET /read-url
-      source: src/nexus/server/api/v2/routers/async_files.py:1308
+      source: src/nexus/server/api/v2/routers/async_files.py:1317
   profiles:
     lite: supported
     sandbox: unavailable
@@ -2034,7 +2034,7 @@ operations:
   transports:
     http:
       name: POST /rename
-      source: src/nexus/server/api/v2/routers/async_files.py:2365
+      source: src/nexus/server/api/v2/routers/async_files.py:2358
   profiles:
     lite: supported
     sandbox: unavailable
@@ -2052,7 +2052,7 @@ operations:
   transports:
     http:
       name: POST /rename-batch
-      source: src/nexus/server/api/v2/routers/async_files.py:2477
+      source: src/nexus/server/api/v2/routers/async_files.py:2470
   profiles:
     lite: supported
     sandbox: unavailable
@@ -2070,7 +2070,7 @@ operations:
   transports:
     http:
       name: GET /stream
-      source: src/nexus/server/api/v2/routers/async_files.py:2284
+      source: src/nexus/server/api/v2/routers/async_files.py:2277
   profiles:
     lite: supported
     sandbox: unavailable
@@ -2088,7 +2088,7 @@ operations:
   transports:
     http:
       name: POST /write
-      source: src/nexus/server/api/v2/routers/async_files.py:726
+      source: src/nexus/server/api/v2/routers/async_files.py:771
   profiles:
     lite: supported
     sandbox: unavailable
@@ -12563,7 +12563,7 @@ operations:
   transports:
     http:
       name: POST /api/v2/snapshots
-      source: src/nexus/server/api/v2/routers/snapshots.py:176
+      source: src/nexus/server/api/v2/routers/snapshots.py:155
   profiles:
     lite: unavailable
     sandbox: unavailable
@@ -12580,7 +12580,7 @@ operations:
   transports:
     http:
       name: GET /api/v2/snapshots/{txn_id}
-      source: src/nexus/server/api/v2/routers/snapshots.py:241
+      source: src/nexus/server/api/v2/routers/snapshots.py:208
   profiles:
     lite: unavailable
     sandbox: unavailable
@@ -12597,7 +12597,7 @@ operations:
   transports:
     http:
       name: POST /api/v2/snapshots/{txn_id}/commit
-      source: src/nexus/server/api/v2/routers/snapshots.py:263
+      source: src/nexus/server/api/v2/routers/snapshots.py:279
   profiles:
     lite: unavailable
     sandbox: unavailable
@@ -12614,7 +12614,7 @@ operations:
   transports:
     http:
       name: GET /api/v2/snapshots/{txn_id}/entries
-      source: src/nexus/server/api/v2/routers/snapshots.py:340
+      source: src/nexus/server/api/v2/routers/snapshots.py:299
   profiles:
     lite: unavailable
     sandbox: unavailable
@@ -12631,7 +12631,7 @@ operations:
   transports:
     http:
       name: POST /api/v2/snapshots/{txn_id}/rollback
-      source: src/nexus/server/api/v2/routers/snapshots.py:310
+      source: src/nexus/server/api/v2/routers/snapshots.py:289
   profiles:
     lite: unavailable
     sandbox: unavailable

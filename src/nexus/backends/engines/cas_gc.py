@@ -27,10 +27,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 import time
 from typing import TYPE_CHECKING, Any
+
+from nexus.backends.engines.cdc import ChunkedReference
+from nexus.core.hash_fast import hash_content
 
 if TYPE_CHECKING:
     from nexus.backends.base.cas_addressing_engine import CASAddressingEngine
@@ -131,7 +133,11 @@ class CasGcService:
         try:
             self._scan_namespace(referenced)
         except Exception:
-            logger.warning("CAS GC: namespace scan failed for %s", engine.name, exc_info=True)
+            logger.warning(
+                "CAS GC: incomplete reference scan for %s; skipping sweep",
+                engine.name,
+                exc_info=True,
+            )
             return
 
         # Phase 2: Sweep CAS blobs — transport-agnostic enumeration.
@@ -245,36 +251,18 @@ class CasGcService:
 
         # Tier 1 syscall — sys_readdir(details=True) yields full FileMetadata
         # projection as JSON-safe dicts, including each entry's content_id.
-        try:
-            all_entries = self._nexus_fs.sys_readdir("/", recursive=True, details=True)
-        except Exception:
-            logger.warning("CAS GC: nexus_fs.sys_readdir() failed", exc_info=True)
-            return
-
+        all_entries = self._nexus_fs.sys_readdir("/", recursive=True, details=True)
         for entry in all_entries:
             content_id = entry.get("content_id")
             if not content_id:
                 continue
             referenced.add(content_id)
-
-            # Expand CDC manifests → add chunk hashes
-            try:
-                meta = engine._read_meta(content_id)
-                if meta.get("is_chunked_manifest"):
-                    self._expand_manifest(content_id, referenced)
-            except Exception:
-                pass  # Skip broken entries
-
-    def _expand_manifest(self, manifest_hash: str, referenced: set[str]) -> None:
-        """Parse a CDC manifest and add all chunk hashes to referenced set."""
-        engine = self._engine
-        key = engine._blob_key(manifest_hash)
-        try:
-            manifest_data, _ = engine._transport.fetch(key)
-            manifest: dict[str, Any] = json.loads(manifest_data)
-            for chunk in manifest.get("chunks", []):
-                chunk_hash = chunk.get("chunk_hash")
-                if chunk_hash:
-                    referenced.add(chunk_hash)
-        except Exception:
-            logger.debug("CAS GC: failed to expand manifest %s", manifest_hash[:16])
+            if engine._read_meta(content_id).get("is_chunked_manifest"):
+                key = engine._blob_key(content_id)
+                data, _ = engine._transport.fetch(key)
+                if hash_content(data) != content_id:
+                    raise ValueError(f"CAS manifest contents do not match {content_id}")
+                manifest = ChunkedReference.from_json(data)
+                if len(manifest.chunks) != manifest.chunk_count:
+                    raise ValueError(f"Incomplete CAS manifest {content_id}")
+                referenced.update(chunk.chunk_hash for chunk in manifest.chunks)

@@ -87,8 +87,8 @@ class CASAddressingEngine(Backend):
     """CAS addressing over any Transport.  Full ObjectStoreABC implementation.
 
     Content is stored at ``cas/<h[:2]>/<h[2:4]>/<h>``.  CDC-chunked content
-    has a JSON metadata sidecar at ``<path>.meta`` with chunk/manifest flags.
-    Non-CDC content has no .meta sidecar.
+    has a JSON metadata sidecar at its manifest key with the logical size and
+    chunk count. Each manifest lists the hashes of its chunks.
 
     Directory markers live at ``dirs/<path>/``.
 
@@ -156,8 +156,7 @@ class CASAddressingEngine(Backend):
     def _read_meta(self, content_hash: str) -> dict[str, Any]:
         """Read metadata sidecar.  Returns default dict if not found.
 
-        Used by CDC engine for chunk/manifest flags (is_chunk, is_chunked_manifest).
-        Non-CDC content has no .meta file.
+        The CDC engine stores file size and chunk count at the manifest key.
         Uses meta_cache (read-through) when injected via Feature DI.
         """
         # Feature DI: meta cache read-through

@@ -146,6 +146,26 @@ class TestGCReachability:
         assert not engine.content_exists(orphan)
         assert engine.read_content(manifest) == content
 
+    def test_chunk_reuse_preserves_live_manifest_after_reopen(
+        self, engine: CASLocalBackend
+    ) -> None:
+        engine._cdc.threshold = 1
+        content = b"contents of the first file" * 128
+        first = engine.write_content(content).content_id
+        manifest_bytes, _ = engine._transport.fetch(engine._blob_key(first))
+        second = engine.write_content(manifest_bytes).content_id
+
+        fs = FakeNexusFs()
+        fs.add("/second", second)
+        fs.add("/first", first)
+        cold = CASLocalBackend(engine.root_path)
+        assert cold.read_content(first) == content
+        assert cold.read_content(second) == manifest_bytes
+        CasGcService(cold, fs, grace_period=0)._collect()
+        assert cold.read_content(first) == content
+        assert cold.read_content(second) == manifest_bytes
+        assert cold.get_content_size(first) == len(content)
+
     def test_gc_zero_grace_deletes_immediately(self, engine: CASLocalBackend) -> None:
         """grace_period=0 → delete unreferenced immediately."""
         result = engine.write_content(b"ephemeral")

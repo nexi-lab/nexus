@@ -7,7 +7,11 @@ import pytest
 import sqlalchemy as sa
 
 from nexus.contracts.zone_v1 import ZoneCreateRequest, ZoneGrantCreateRequest
-from nexus.remote.zone_runtime_client import RuntimeReceipt, ZoneRuntimeUnavailable
+from nexus.remote.zone_runtime_client import (
+    RuntimeReceipt,
+    ZoneRuntimeRecoveryRequired,
+    ZoneRuntimeUnavailable,
+)
 from nexus.services.zones.authz import AuthorizationService, Principal
 from nexus.services.zones.membership import MembershipUnreachable
 from nexus.services.zones.service import ServiceError, ZoneApplicationService
@@ -52,7 +56,7 @@ class FakeRuntime:
             )
         return RuntimeReceipt(ok=False, error="not resident")
 
-    def join_zone(self, *, zone_id: str, ctx) -> RuntimeReceipt:
+    def join_zone(self, *, zone_id: str, peers=None, ctx) -> RuntimeReceipt:
         self.calls.append("join")
         return RuntimeReceipt(
             ok=self.ok,
@@ -222,6 +226,83 @@ def test_create_recovers_lost_response_from_runtime_journal(session_factory):
     svc = make_service(session_factory, JournalRecoveredRuntime())
     result = svc.create_zone(create_request(), idempotency_key="k1", principal=PRINCIPAL)
     assert result.state == "succeeded"
+
+
+def test_recovery_requires_explicit_retry_with_original_intent(session_factory):
+    class HistoricalRuntime(FakeRuntime):
+        def __init__(self):
+            super().__init__()
+            self.operations = []
+            self.resolved = False
+
+        def create_zone(self, *, zone_id, ctx):
+            self.operations.append(ctx["operation_id"])
+            if not self.resolved:
+                raise ZoneRuntimeRecoveryRequired("original membership needs reconciliation")
+            return super().create_zone(zone_id=zone_id, ctx=ctx)
+
+        def get_operation(self, **kwargs):
+            pytest.fail("operation ID alone cannot prove equivalence")
+
+    runtime = HistoricalRuntime()
+    svc = make_service(session_factory, runtime)
+    worker = ZoneOperationWorker(session_factory, runtime, svc)
+    request = create_request()
+    held = svc.create_zone(request, idempotency_key="original", principal=PRINCIPAL)
+    assert (held.state, held.step, held.retryable) == (
+        "waiting_dependency",
+        "runtime-recovery-required",
+        False,
+    )
+    assert svc.get_operation(held.operation_id)["error"]["code"] == "ZONE_RUNTIME_RECOVERY_REQUIRED"
+    worker.pump_once()
+    assert worker.reconcile_stale_operations() == 0
+    assert runtime.operations == [held.operation_id]
+    changed = request.model_copy(update={"display_name": "another intent"})
+    with pytest.raises(ServiceError, match="different request"):
+        svc.create_zone(changed, idempotency_key="original", principal=PRINCIPAL)
+    runtime.resolved = True
+    queued = svc.create_zone(request, idempotency_key="original", principal=PRINCIPAL)
+    assert queued.operation_id == held.operation_id and queued.state == "queued"
+    worker.pump_once()
+    assert runtime.operations == [held.operation_id, held.operation_id]
+    assert svc.get_operation(held.operation_id)["state"] == "succeeded"
+
+
+def test_new_join_uses_configured_seeds_and_queued_old_join_keeps_its_addresses(session_factory):
+    from nexus.services.zones.service import _request_hash
+    from nexus.storage.models import ZoneOperationModel, ZoneRuntimeOutboxModel
+
+    class HistoricalJoin(FakeRuntime):
+        def join_zone(self, *, zone_id, peers, ctx):
+            self.calls.append((zone_id, peers, ctx))
+            return RuntimeReceipt(ok=True, physical_identity=zone_id)
+
+    runtime = HistoricalJoin()
+    svc = make_service(session_factory, runtime)
+    _active_zone(svc, session_factory)
+    key = {"idempotency_key": "join-key", "principal": PRINCIPAL, "learner": True}
+    peers = ["old-seed:2126"]
+    zone = "team-test-zone"
+    with pytest.raises(ServiceError) as exc:
+        svc.request_join(zone, peers=peers, **key)
+    assert exc.value.http_status == 422
+    op = svc.request_join(zone, peers=[], **key)
+    with session_factory() as session, session.begin():
+        outbox = session.scalars(
+            sa.select(ZoneRuntimeOutboxModel).where(
+                ZoneRuntimeOutboxModel.operation_id == op.operation_id
+            )
+        ).one()
+        # Install the pre-upgrade payload and idempotency digest in the existing SQL operation.
+        outbox.payload = dict(outbox.payload, peers=peers)
+        row = session.get(ZoneOperationModel, op.operation_id)
+        row.request_hash = _request_hash(outbox.payload)
+        row.result = {"runtime_event": "zone.join", "request": outbox.payload}
+    replay = svc.request_join(zone, peers=peers, **key)
+    assert replay.operation_id == op.operation_id
+    ZoneOperationWorker(session_factory, runtime, svc).pump_once()
+    assert (zone, peers, {"operation_id": op.operation_id, "learner": True}) in runtime.calls
 
 
 def test_idempotency_replays_same_request_and_conflicts_on_different(session_factory):
@@ -1577,7 +1658,7 @@ def _rearm_runtime_outbox(session_factory) -> None:
 class _JoinFailsRuntime(FakeRuntime):
     """Creates succeed, joins answer with an indeterminate failure."""
 
-    def join_zone(self, *, zone_id, ctx) -> RuntimeReceipt:
+    def join_zone(self, *, zone_id, peers=None, ctx) -> RuntimeReceipt:
         self.calls.append("join")
         return RuntimeReceipt(ok=False, error="indeterminate")
 

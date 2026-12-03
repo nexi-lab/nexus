@@ -49,8 +49,15 @@ from nexus.remote.zone_runtime_client import (
     NullZoneRuntimePort,
     RuntimeReceipt,
     ZoneRuntimePort,
+    ZoneRuntimeRecoveryRequired,
     ZoneRuntimeRejected,
     ZoneRuntimeUnavailable,
+)
+from nexus.services.zones.operation_store import (
+    awaits_runtime_recovery,
+    fenced_update,
+    hold_for_recovery,
+    reopen_for_retry,
 )
 from nexus.storage.models import (
     RebacRelationSourceModel,
@@ -336,6 +343,7 @@ class ZoneApplicationService:
             raise ServiceError(
                 "IDEMPOTENCY_CONFLICT", "key reused with a different request", http_status=409
             )
+        reopen_for_retry(session, existing)
         return existing
 
     def _new_operation(
@@ -580,6 +588,8 @@ class ZoneApplicationService:
                     op.step,
                     True,
                 )
+            if awaits_runtime_recovery(op):
+                return OperationResult(operation_id, op.state, op.step, False)
             zone_id = op.zone_id
             assert zone_id is not None
             zone_row = session.get(ZoneModel, zone_id)
@@ -653,9 +663,11 @@ class ZoneApplicationService:
                         "read_back": observed.raw,
                     },
                 )
+        except ZoneRuntimeRecoveryRequired as exc:
+            return self._hold_runtime_recovery(operation_id, fence, exc)
         except ZoneRuntimeUnavailable as exc:
             with self._session_factory() as session, session.begin():
-                _fenced_update(
+                fenced_update(
                     session,
                     ZoneOperationModel,
                     operation_id,
@@ -676,7 +688,7 @@ class ZoneApplicationService:
         with self._session_factory() as session, session.begin():
             zone = session.get(ZoneModel, zone_id)
             assert zone is not None
-            updated = _fenced_update(
+            updated = fenced_update(
                 session,
                 ZoneOperationModel,
                 operation_id,
@@ -697,7 +709,7 @@ class ZoneApplicationService:
                 # stay retryable.
                 retryable = not receipt.rejected
                 code = "ZONE_RUNTIME_REJECTED" if receipt.rejected else "ZONE_RUNTIME_UNAVAILABLE"
-                _fenced_update(
+                fenced_update(
                     session,
                     ZoneOperationModel,
                     operation_id,
@@ -743,7 +755,7 @@ class ZoneApplicationService:
                     },
                 )
             )
-            _fenced_update(
+            fenced_update(
                 session,
                 ZoneOperationModel,
                 operation_id,
@@ -1590,6 +1602,12 @@ class ZoneApplicationService:
                 return OperationResult(
                     replay.operation_id, replay.state, replay.step, replay.retryable
                 )
+            if event_type == "zone.join" and payload["peers"]:
+                raise ServiceError(
+                    "INVALID_ZONE_PEERS",
+                    "New joins use the node's configured seed addresses. Omit peers for a new operation.",
+                    http_status=422,
+                )
             op = self._new_operation(
                 session,
                 action=action,
@@ -1817,6 +1835,8 @@ class ZoneApplicationService:
             # able to re-drive it instead of spinning on a dead operation.
             if op.state == "succeeded" or (op.state == "failed" and not op.retryable):
                 return OperationResult(op.operation_id, op.state, op.step, op.retryable)
+            if awaits_runtime_recovery(op):
+                return OperationResult(operation_id, op.state, op.step, False)
             op.state = "running"
             op.step = event_type
             op.lease_owner = f"runtime-{secrets.token_hex(4)}"
@@ -1828,6 +1848,7 @@ class ZoneApplicationService:
         try:
             if event_type == "zone.join":
                 receipt = self._runtime.join_zone(
+                    peers=list(payload.get("peers") or ()),
                     zone_id=str(payload["zone_id"]),
                     ctx={**ctx, "learner": bool(payload.get("learner", False))},
                 )
@@ -1857,12 +1878,16 @@ class ZoneApplicationService:
                     f"unsupported runtime event {event_type}",
                     http_status=501,
                 )
+        except ZoneRuntimeRecoveryRequired as exc:
+            return self._hold_runtime_recovery(operation_id, fence, exc)
         except ZoneRuntimeUnavailable as exc:
             recover = getattr(self._runtime, "get_operation", None)
             if recover is None:
                 return self._record_runtime_unknown(operation_id, fence, event_type, str(exc))
             try:
                 receipt = recover(operation_id=operation_id, ctx=ctx)
+            except ZoneRuntimeRecoveryRequired as recovery:
+                return self._hold_runtime_recovery(operation_id, fence, recovery)
             except ZoneRuntimeUnavailable:
                 return self._record_runtime_unknown(operation_id, fence, event_type, str(exc))
 
@@ -1885,7 +1910,7 @@ class ZoneApplicationService:
             self._zone_fs_purger(str(payload["zone_id"]))
 
         with self._session_factory() as session, session.begin():
-            updated = _fenced_update(
+            updated = fenced_update(
                 session,
                 ZoneOperationModel,
                 operation_id,
@@ -1931,11 +1956,18 @@ class ZoneApplicationService:
             self._rebac_invalidate()
         return OperationResult(operation_id, "succeeded", f"{event_type}.read-back", False)
 
+    def _hold_runtime_recovery(
+        self, operation_id: str, fence: int, cause: ZoneRuntimeRecoveryRequired
+    ) -> OperationResult:
+        with self._session_factory() as session, session.begin():
+            row = hold_for_recovery(session, operation_id, fence, str(cause))
+            return OperationResult(operation_id, row.state, row.step, row.retryable)
+
     def _record_runtime_unknown(
         self, operation_id: str, fence: int, step: str, message: str
     ) -> OperationResult:
         with self._session_factory() as session, session.begin():
-            _fenced_update(
+            fenced_update(
                 session,
                 ZoneOperationModel,
                 operation_id,
@@ -1962,7 +1994,7 @@ class ZoneApplicationService:
         retryable = not rejected
         code = "ZONE_RUNTIME_REJECTED" if rejected else "ZONE_RUNTIME_UNAVAILABLE"
         with self._session_factory() as session, session.begin():
-            _fenced_update(
+            fenced_update(
                 session,
                 ZoneOperationModel,
                 operation_id,
@@ -2029,26 +2061,3 @@ def _advance_epoch(session: Session, zone_id: str, reason: str) -> int:
     ).scalar_one_or_none()
     assert new_epoch is not None, f"zone_authorization_epochs row missing for {zone_id}"
     return int(new_epoch)
-
-
-def _fenced_update(
-    session: Session,
-    model: Any,
-    row_id: str,
-    *,
-    fence: int | None,
-    values: dict[str, Any],
-    key_name: str = "operation_id",
-) -> int:
-    """UPDATE ... WHERE <key> AND (fence = :fence when given): a stale writer
-    matches zero rows and changes nothing (§5.7 worker write-back rule)."""
-    stmt = update(model).where(getattr(model, key_name) == row_id)
-    if fence is not None:
-        stmt = stmt.where(model.fence == fence)
-    stmt = (
-        stmt.values(**values, updated_at=_now())
-        if hasattr(model, "updated_at")
-        else stmt.values(**values)
-    )
-    result = session.execute(stmt.execution_options(synchronize_session="fetch"))
-    return int(getattr(result, "rowcount", 0) or 0)

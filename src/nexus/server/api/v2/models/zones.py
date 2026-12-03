@@ -233,7 +233,9 @@ class ZoneListResponse(BaseModel):
 class ZoneJoinBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    peers: list[str] = Field(min_length=1)
+    peers: list[str] = Field(
+        default_factory=list, description="Original address book for replaying an existing join."
+    )
     learner: bool = False
 
 

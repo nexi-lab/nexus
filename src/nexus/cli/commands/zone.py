@@ -252,9 +252,10 @@ def create_zone_cmd(
 @click.option(
     "--peers",
     type=str,
-    required=True,
-    help="Comma-separated existing peer addresses (format: host:port)",
+    default=None,
+    help="Original peer addresses when retrying a join that specified them.",
 )
+@click.option("--idempotency-key", help="Reuse the original key when retrying a join.")
 @REMOTE_URL_OPTION
 @REMOTE_API_KEY_OPTION
 def join_zone_cmd(
@@ -262,17 +263,17 @@ def join_zone_cmd(
     hostname: str | None,
     data_dir: str,
     bind: str,
-    peers: str,
+    peers: str | None,
+    idempotency_key: str | None,
     remote_url: str | None,
     remote_api_key: str | None,
 ) -> None:
     """Join an existing zone as a new Voter.
 
-    Creates a local RaftNode without bootstrapping. The leader must
-    be notified via JoinZone RPC to add this node via ConfChange.
+    The node contacts its configured seeds to request membership from the leader.
 
     Examples:
-        nexus zone join shared-zone --peers leader:2126,peer2:2126
+        nexus zone join shared-zone
     """
     _refuse_dropped_local_options(
         click.get_current_context(),
@@ -281,19 +282,22 @@ def join_zone_cmd(
         bind=bind,
     )
 
+    if peers and not idempotency_key:
+        raise click.UsageError(
+            "New joins use the node's configured seed addresses. To retry an existing join with --peers, supply its original --idempotency-key."
+        )
     try:
-        peer_list = [p.strip() for p in peers.split(",")]
+        peer_list = [p.strip() for p in peers.split(",")] if peers else []
         result = api_call(
             remote_url,
             remote_api_key,
             "POST",
             f"/v2/zones/{zone_id}/joins",
             json_body={"peers": peer_list, "learner": False},
-            idempotency_key=f"cli-join-{uuid.uuid4().hex}",
+            idempotency_key=idempotency_key or f"cli-join-{uuid.uuid4().hex}",
         )
 
         console.print(f"[nexus.success]Join accepted for '{zone_id}'[/nexus.success]")
-        console.print(f"  Peers: {', '.join(peer_list)}")
         console.print(f"  Operation: {result.get('operation_id', 'unknown')}")
     except Exception as e:
         handle_error(e)
@@ -638,6 +642,8 @@ def wait_operation_cmd(
             op = api_call(remote_url, remote_api_key, "GET", f"/v2/zone-operations/{operation_id}")
             state = str(op.get("state") or "")
             console.print(f"operation {operation_id}: {state} ({op.get('step', '')})")
+            if state == "waiting_dependency" and not op.get("retryable") and op.get("error"):
+                raise RuntimeError(f"operation {operation_id} needs operator action: {op['error']}")
             if state == "succeeded" or (state == "failed" and not op.get("retryable")):
                 if state == "failed":
                     raise RuntimeError(f"operation {operation_id} failed: {op.get('error')}")

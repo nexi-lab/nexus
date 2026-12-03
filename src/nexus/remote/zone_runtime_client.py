@@ -62,6 +62,10 @@ class ZoneRuntimeRejected(Exception):
     """
 
 
+class ZoneRuntimeRecoveryRequired(Exception):
+    """The runtime cannot verify the original intent or its execution evidence."""
+
+
 #: gRPC statuses treated as unknown-and-retryable.  Everything else an
 #: ``RpcError`` can carry is a deterministic refusal.  INTERNAL stays here on
 #: purpose: the server maps both business-internal errors and worker panics
@@ -82,7 +86,9 @@ class ZoneRuntimePort(Protocol):
 
     def create_zone(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt: ...
 
-    def join_zone(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt: ...
+    def join_zone(
+        self, *, zone_id: str, ctx: dict[str, Any], peers: list[str] | None = None
+    ) -> RuntimeReceipt: ...
 
     def zone_status(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt: ...
 
@@ -127,26 +133,29 @@ class KernelRpcZoneRuntimePort:
         except (TimeoutError, RemoteTimeoutError) as exc:
             raise ZoneRuntimeUnavailable(f"{method} timed out") from exc
         except grpc.RpcError as exc:
-            # RpcError here means the transport DID deliver the call and the
-            # server answered with a non-OK status: only the unknown-family
-            # statuses stay retryable, every other status is a deterministic
-            # server refusal.
             code = exc.code()
+            if method == "GetZoneOperation" and code == grpc.StatusCode.NOT_FOUND:
+                raise ZoneRuntimeUnavailable(
+                    "the queried operation has no visible journal entry"
+                ) from exc
             if code in _UNKNOWN_GRPC_STATUSES:
                 raise ZoneRuntimeUnavailable(f"{method} unreachable: {code}") from exc
-            if code == grpc.StatusCode.FAILED_PRECONDITION and method == "ZoneCreate":
-                # The runtime's PENDING answer to ZoneCreate ("poll
-                # GetZoneOperation or retry with a fresh operation_id") is
-                # not a verdict on the operation — it means the operation is
-                # still in flight over there (e.g. a worker resubmitting
-                # after a crash landed while the journal entry had not
-                # settled). Route it into the unavailable family so the
-                # worker takes the get_operation reconciliation path instead
-                # of recording a terminal failure for an operation that is
-                # not failed. FAILED_PRECONDITION on any other method is a
-                # deterministic server refusal, not an in-flight signal.
-                raise ZoneRuntimeUnavailable(
-                    f"{method} in flight at the runtime: {code}: {exc}"
+            if code == grpc.StatusCode.FAILED_PRECONDITION:
+                trailers = getattr(exc, "trailing_metadata", None)
+                disposition = dict((trailers() if trailers else ()) or ()).get(
+                    "nexus-zone-precondition"
+                )
+                if disposition == "recovery-required":
+                    raise ZoneRuntimeRecoveryRequired(f"{method}: {exc.details()}") from exc
+                if disposition == "in-flight":
+                    raise ZoneRuntimeUnavailable(f"{method} in flight: {exc.details()}") from exc
+                if disposition == "refused":
+                    raise ZoneRuntimeRejected(f"{method} rejected: {exc.details()}") from exc
+                # A bare status can come from an in-flight operation or from a
+                # different request using the same ID. A lookup by ID alone
+                # cannot distinguish them, even if it returns a completed entry.
+                raise ZoneRuntimeRecoveryRequired(
+                    f"{method}: runtime returned an unclassified precondition: {exc.details()}"
                 ) from exc
             raise ZoneRuntimeRejected(f"{method} rejected: {code}: {exc}") from exc
         except Exception as exc:  # transport-level failure: unknown, not failed
@@ -173,16 +182,20 @@ class KernelRpcZoneRuntimePort:
         return self._invoke(
             "ZoneCreate",
             {
+                "peers": list(ctx.get("peers") or ()),
                 "operation_id": self._operation_id(ctx),
                 "request_hash": 0,
                 "zone_id": zone_id,
             },
         )
 
-    def join_zone(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt:
+    def join_zone(
+        self, *, zone_id: str, ctx: dict[str, Any], peers: list[str] | None = None
+    ) -> RuntimeReceipt:
         return self._invoke(
             "ZoneJoin",
             {
+                "peers": peers or [],
                 "operation_id": self._operation_id(ctx),
                 "request_hash": 0,
                 "zone_id": zone_id,
@@ -351,7 +364,9 @@ class NullZoneRuntimePort:
     def create_zone(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt:
         return RuntimeReceipt(ok=False, error="zone runtime not armed")
 
-    def join_zone(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt:
+    def join_zone(
+        self, *, zone_id: str, ctx: dict[str, Any], peers: list[str] | None = None
+    ) -> RuntimeReceipt:
         return RuntimeReceipt(ok=False, error="zone runtime not armed")
 
     def zone_status(self, *, zone_id: str, ctx: dict[str, Any]) -> RuntimeReceipt:

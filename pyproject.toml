@@ -128,7 +128,8 @@ dependencies = [
     # Prometheus metrics endpoint (Issue #761)
     "prometheus_client>=0.25.0",
     # OpenTelemetry observability (Issue #764)
-    "opentelemetry-api>=1.41.1",
+    # FastAPI 0.165 passes the logger version and provider positionally.
+    "opentelemetry-api>=1.41.1,<1.46",
     "opentelemetry-sdk>=1.41.1",
     "opentelemetry-exporter-otlp>=1.41.1",
     "opentelemetry-instrumentation-fastapi>=0.62b1",

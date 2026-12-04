@@ -25,6 +25,7 @@ backends = { workspace = true, features = ["driver-local-connector"] }
 # `read_content` from the driver's read/write callbacks (the backend's
 # `ObjectStore` trait signatures take `&OperationContext`).
 kernel = { workspace = true }
+contracts = { workspace = true }
 # JSON config parsing inside the create callback.
 serde_json = { workspace = true }
 tracing = "0.1"

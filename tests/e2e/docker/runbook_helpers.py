@@ -74,9 +74,10 @@ def topology_from_env() -> RunbookTopology:
 # the operator contract exactly and avoid the legacy Python-fullnode-
 # only `Call("write", ...)` dispatch pattern.
 # ---------------------------------------------------------------------------
+GRPC_MESSAGE_LIMIT = 64 * 1024 * 1024
 GRPC_CHANNEL_OPTIONS = [
-    ("grpc.max_send_message_length", 64 * 1024 * 1024),
-    ("grpc.max_receive_message_length", 64 * 1024 * 1024),
+    ("grpc.max_send_message_length", GRPC_MESSAGE_LIMIT),
+    ("grpc.max_receive_message_length", GRPC_MESSAGE_LIMIT),
 ]
 
 
@@ -265,6 +266,23 @@ def vfs_read(
                 "gen": resp.gen,
             }
         }
+    finally:
+        channel.close()
+
+
+def vfs_read_range(target: str, path: str, offset: int, length: int, *, api_key: str) -> bytes:
+    """Read one interval through the ordinary typed BatchRead endpoint."""
+    from nexus.grpc.vfs import vfs_pb2
+
+    channel, stub = _open_stub(target)
+    try:
+        item = vfs_pb2.BatchReadItemRequest(path=path, offset=offset, length=length)
+        reply = stub.BatchRead(
+            vfs_pb2.BatchReadRequest(auth_token=api_key, items=[item]), timeout=15
+        )
+        (result,) = reply.results
+        assert not result.is_error, _maybe_error_from_payload(result.error_payload)
+        return result.content
     finally:
         channel.close()
 

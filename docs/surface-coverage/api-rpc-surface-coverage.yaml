@@ -14279,7 +14279,7 @@ operations:
   transports:
     cli:
       name: nexus zone export
-      source: src/nexus/cli/commands/zone.py:652
+      source: src/nexus/cli/commands/zone.py:658
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14296,7 +14296,7 @@ operations:
   transports:
     cli:
       name: nexus zone import
-      source: src/nexus/cli/commands/zone.py:858
+      source: src/nexus/cli/commands/zone.py:864
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14313,7 +14313,7 @@ operations:
   transports:
     cli:
       name: nexus zone inspect
-      source: src/nexus/cli/commands/zone.py:1187
+      source: src/nexus/cli/commands/zone.py:1193
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14347,7 +14347,7 @@ operations:
   transports:
     cli:
       name: nexus zone list
-      source: src/nexus/cli/commands/zone.py:302
+      source: src/nexus/cli/commands/zone.py:306
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14364,7 +14364,7 @@ operations:
   transports:
     cli:
       name: nexus zone mount
-      source: src/nexus/cli/commands/zone.py:405
+      source: src/nexus/cli/commands/zone.py:409
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14398,7 +14398,7 @@ operations:
   transports:
     cli:
       name: nexus zone unmount
-      source: src/nexus/cli/commands/zone.py:507
+      source: src/nexus/cli/commands/zone.py:511
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14415,7 +14415,7 @@ operations:
   transports:
     cli:
       name: nexus zone validate
-      source: src/nexus/cli/commands/zone.py:1228
+      source: src/nexus/cli/commands/zone.py:1234
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14432,7 +14432,7 @@ operations:
   transports:
     cli:
       name: nexus zone wait
-      source: src/nexus/cli/commands/zone.py:619
+      source: src/nexus/cli/commands/zone.py:623
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14551,7 +14551,7 @@ operations:
   transports:
     grpc_typed:
       name: ZoneRuntimeService.GetRuntimeCapabilities
-      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:77
+      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:82
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14568,7 +14568,7 @@ operations:
   transports:
     grpc_typed:
       name: ZoneRuntimeService.GetZoneOperation
-      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:72
+      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:77
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14585,7 +14585,7 @@ operations:
   transports:
     grpc_typed:
       name: ZoneRuntimeService.ZoneCreate
-      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:37
+      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:42
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14602,7 +14602,7 @@ operations:
   transports:
     grpc_typed:
       name: ZoneRuntimeService.ZoneDeprovision
-      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:67
+      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:72
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14619,7 +14619,7 @@ operations:
   transports:
     grpc_typed:
       name: ZoneRuntimeService.ZoneJoin
-      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:42
+      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:47
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14636,7 +14636,7 @@ operations:
   transports:
     grpc_typed:
       name: ZoneRuntimeService.ZoneMount
-      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:52
+      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:57
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14653,7 +14653,7 @@ operations:
   transports:
     grpc_typed:
       name: ZoneRuntimeService.ZoneRemoveReplica
-      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:62
+      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:67
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14670,7 +14670,7 @@ operations:
   transports:
     grpc_typed:
       name: ZoneRuntimeService.ZoneStatus
-      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:47
+      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:52
   profiles:
     lite: unverified
     sandbox: unverified
@@ -14687,7 +14687,7 @@ operations:
   transports:
     grpc_typed:
       name: ZoneRuntimeService.ZoneUnmount
-      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:57
+      source: src/nexus/grpc/vfs/zone_runtime_pb2_grpc.py:62
   profiles:
     lite: unverified
     sandbox: unverified

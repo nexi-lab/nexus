@@ -96,7 +96,8 @@ def reopen_for_retry(session: Session, operation: ZoneOperationModel) -> None:
                 lease_expires_at=None,
                 fence=ZoneRuntimeOutboxModel.fence + 1,
             )
+            .returning(ZoneRuntimeOutboxModel.id)
         )
-        if event.rowcount != 1:
+        if event.scalar_one_or_none() is None:
             raise RuntimeError("cannot resume zone recovery without its original outbox event")
     session.refresh(operation)

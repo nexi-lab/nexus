@@ -48,6 +48,7 @@ def remote_server(tmp_path_factory):
         **_SUBPROCESS_ENV,
         "NEXUS_GRPC_PORT": str(grpc_port),
         "NEXUS_DATA_DIR": data_dir,
+        "NEXUS_IDENTITY_DIR": str(Path(data_dir) / "identity"),
     }
 
     # Start server via python -c (nexusd binary may not be installed)

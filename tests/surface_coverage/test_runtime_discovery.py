@@ -214,6 +214,7 @@ def test_discover_runtime_exposed_methods_sets_resolved_kernel_binary(
         seen["config_profile"] = config["profile"]
         seen["config_data_dir"] = config["data_dir"]
         seen["during_connect"] = os.environ.get("NEXUS_KERNEL_BINARY")
+        seen["node_identity"] = os.environ.get("NEXUS_IDENTITY_DIR")
         return FakeNexusFs()
 
     def create_app(*, nexus_fs: FakeNexusFs) -> types.SimpleNamespace:
@@ -232,6 +233,7 @@ def test_discover_runtime_exposed_methods_sets_resolved_kernel_binary(
     monkeypatch.setitem(sys.modules, "nexus.server.fastapi_server", fake_fastapi_server)
     _install_fake_kernel_syscalls(monkeypatch, {"sys_read"})
     monkeypatch.delenv("NEXUS_KERNEL_BINARY", raising=False)
+    monkeypatch.setenv("NEXUS_IDENTITY_DIR", str(tmp_path / "operator"))
     monkeypatch.setattr(runtime_discovery, "resolve_runtime_kernel_binary", lambda: kernel_binary)
 
     methods = discover_runtime_exposed_methods(data_dir=tmp_path / "data")
@@ -241,10 +243,12 @@ def test_discover_runtime_exposed_methods_sets_resolved_kernel_binary(
         "config_profile": "sandbox",
         "config_data_dir": str(tmp_path / "data"),
         "during_connect": str(kernel_binary),
+        "node_identity": str(tmp_path / "data" / "identity"),
         "during_create_app": str(kernel_binary),
         "during_close": str(kernel_binary),
     }
     assert "NEXUS_KERNEL_BINARY" not in os.environ
+    assert os.environ["NEXUS_IDENTITY_DIR"] == str(tmp_path / "operator")
 
 
 def test_discover_runtime_exposed_methods_skips_without_runtime(tmp_path: Path) -> None:

@@ -29,6 +29,7 @@ use nfsserve::nfs::{
 use nfsserve::tcp::{NFSTcp, NFSTcpListener};
 use nfsserve::vfs::{DirEntry, NFSFileSystem, ReadDirResult, VFSCapabilities};
 
+use crate::kernel_callbacks::MountKernel;
 use nexus_plugin_abi::KernelHandle;
 
 use crate::kernel_callbacks::{self, parse_readdir, parse_stat, DT_DIR, DT_MOUNT};
@@ -38,7 +39,7 @@ use crate::path_index::{join_path, PathIndex};
 /// identically regardless of which adapter creates it.
 const NFS_ROOT_ID: fileid3 = 1;
 
-fn stat_error(rc: i32) -> nfsstat3 {
+fn kernel_error(rc: i32) -> nfsstat3 {
     if rc == kernel_callbacks::STAT_NOT_FOUND {
         nfsstat3::NFS3ERR_NOENT
     } else {
@@ -48,7 +49,7 @@ fn stat_error(rc: i32) -> nfsstat3 {
 
 /// NFS filesystem backed by Nexus kernel syscalls.
 pub struct NexusNfs {
-    kernel: KernelHandle,
+    kernel: MountKernel,
     paths: Mutex<PathIndex>,
     next_inode: AtomicU64,
     /// Set once after the first synthetic-root warning to avoid log spam.
@@ -65,6 +66,16 @@ unsafe impl Sync for NexusNfs {}
 
 impl NexusNfs {
     pub fn new(kernel: KernelHandle, vfs_root: String) -> Self {
+        Self::with_host(
+            MountKernel {
+                host: kernel,
+                read_range: None,
+            },
+            vfs_root,
+        )
+    }
+
+    pub(crate) fn with_host(kernel: MountKernel, vfs_root: String) -> Self {
         Self {
             kernel,
             paths: Mutex::new(PathIndex::with_root(NFS_ROOT_ID, vfs_root)),
@@ -145,7 +156,7 @@ impl NexusNfs {
     async fn stat_fattr_async(&self, id: fileid3, path: &str) -> Result<fattr3, nfsstat3> {
         let json = kernel_callbacks::sys_stat_async(&self.kernel, path)
             .await
-            .map_err(stat_error)?;
+            .map_err(kernel_error)?;
         self.make_fattr(id, &json)
     }
 }
@@ -177,7 +188,7 @@ impl NFSFileSystem for NexusNfs {
         // Stat first — only allocate inode on positive hit.
         kernel_callbacks::sys_stat_async(&self.kernel, &path)
             .await
-            .map_err(stat_error)?;
+            .map_err(kernel_error)?;
         Ok(self.inode_for(&path))
     }
 
@@ -203,7 +214,7 @@ impl NFSFileSystem for NexusNfs {
                 }
                 Ok(self.synthetic_dir_attr(id))
             }
-            Err(rc) => Err(stat_error(rc)),
+            Err(rc) => Err(kernel_error(rc)),
         }
     }
 
@@ -226,16 +237,13 @@ impl NFSFileSystem for NexusNfs {
         count: u32,
     ) -> Result<(Vec<u8>, bool), nfsstat3> {
         let path = self.path_for(id).ok_or(nfsstat3::NFS3ERR_NOENT)?;
-        let full = kernel_callbacks::sys_read_async(&self.kernel, &path)
-            .await
-            .map_err(|_| nfsstat3::NFS3ERR_NOENT)?;
-        let start = offset as usize;
-        if start >= full.len() {
-            return Ok((vec![], true));
-        }
-        let end = (start + count as usize).min(full.len());
-        let eof = end >= full.len();
-        Ok((full[start..end].to_vec(), eof))
+        let mut bytes =
+            kernel_callbacks::read_at_async(&self.kernel, &path, offset, u64::from(count) + 1)
+                .await
+                .map_err(kernel_error)?;
+        let eof = bytes.len() <= count as usize;
+        bytes.truncate(count as usize);
+        Ok((bytes, eof))
     }
 
     async fn write(&self, id: fileid3, offset: u64, data: &[u8]) -> Result<fattr3, nfsstat3> {
@@ -277,7 +285,7 @@ impl NFSFileSystem for NexusNfs {
         match kernel_callbacks::sys_stat_async(&self.kernel, &path).await {
             Ok(_) => return Err(nfsstat3::NFS3ERR_EXIST),
             Err(kernel_callbacks::STAT_NOT_FOUND) => {}
-            Err(rc) => return Err(stat_error(rc)),
+            Err(rc) => return Err(kernel_error(rc)),
         }
         kernel_callbacks::sys_write_async(&self.kernel, &path, &[], 0)
             .await

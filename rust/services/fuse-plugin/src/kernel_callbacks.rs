@@ -27,7 +27,7 @@
 
 use std::ffi::CString;
 
-use nexus_plugin_abi::{KernelHandle, NexusFreeFn};
+use nexus_plugin_abi::{KernelHandle, KernelReadRangeFn, NexusFreeFn};
 
 /// Raw `i32` "I/O error" used when the kernel callback can't be
 /// invoked at all (e.g. NUL in the path string).  Maps to
@@ -58,8 +58,53 @@ pub fn sys_stat(kernel: &KernelHandle, path: &str) -> Result<String, i32> {
     consume_string_out(kernel.free_buf, out_buf, out_len)
 }
 
-/// Wrapper around the C `sys_read` callback.  Returns the full file
-/// content as a `Vec<u8>`; callers slice for offset/size.
+/// Callbacks owned by one mount, valid until the service is destroyed.
+#[derive(Clone)]
+pub(crate) struct MountKernel {
+    pub(crate) host: KernelHandle,
+    pub(crate) read_range: Option<KernelReadRangeFn>,
+}
+
+impl std::ops::Deref for MountKernel {
+    type Target = KernelHandle;
+    fn deref(&self) -> &KernelHandle {
+        &self.host
+    }
+}
+
+impl MountKernel {
+    pub(crate) fn read_at(&self, path: &str, offset: u64, length: u64) -> Result<Vec<u8>, i32> {
+        let Some(read) = self.read_range else {
+            let bytes = sys_read(&self.host, path)?;
+            let start = offset.min(bytes.len() as u64) as usize;
+            let count = length.min((bytes.len() - start) as u64) as usize;
+            return Ok(bytes[start..start + count].to_vec());
+        };
+        let path = CString::new(path).map_err(|_| ERRNO_IO_RAW)?;
+        let mut buf = std::ptr::null_mut();
+        let mut len = 0;
+        let rc = unsafe {
+            read(
+                self.kernel_ptr,
+                path.as_ptr(),
+                offset,
+                length,
+                &mut buf,
+                &mut len,
+            )
+        };
+        if rc != 0 {
+            return Err(rc);
+        }
+        if len as u64 > length {
+            unsafe { (self.free_buf)(buf, len) };
+            return Err(ERRNO_IO_RAW);
+        }
+        consume_bytes_out(self.free_buf, buf, len)
+    }
+}
+
+/// Read the complete content using the base host callback.
 pub fn sys_read(kernel: &KernelHandle, path: &str) -> Result<Vec<u8>, i32> {
     let c_path = CString::new(path).map_err(|_| ERRNO_IO_RAW)?;
     let mut out_buf: *mut u8 = std::ptr::null_mut();
@@ -328,24 +373,18 @@ mod nfs_async {
         .unwrap_or(Err(ERRNO_IO_RAW))
     }
 
-    /// Async wrapper around [`sys_read`].
-    pub async fn sys_read_async(kernel: &KernelHandle, path: &str) -> Result<Vec<u8>, i32> {
-        let c_path = CString::new(path).map_err(|_| ERRNO_IO_RAW)?;
-        let fn_ptr = kernel.sys_read;
-        let free_buf = kernel.free_buf;
-        let kptr = kernel.kernel_ptr as usize;
-        tokio::task::spawn_blocking(move || {
-            let kptr = kptr as *const std::ffi::c_void;
-            let mut out_buf: *mut u8 = std::ptr::null_mut();
-            let mut out_len: usize = 0;
-            let rc = unsafe { (fn_ptr)(kptr, c_path.as_ptr(), &mut out_buf, &mut out_len) };
-            if rc != 0 {
-                return Err(rc);
-            }
-            consume_bytes_out(free_buf, out_buf, out_len)
-        })
-        .await
-        .unwrap_or(Err(ERRNO_IO_RAW))
+    /// Run one positional read on the NFS blocking pool.
+    pub(crate) async fn read_at_async(
+        kernel: &MountKernel,
+        path: &str,
+        offset: u64,
+        length: u64,
+    ) -> Result<Vec<u8>, i32> {
+        let kernel = kernel.clone();
+        let path = path.to_owned();
+        tokio::task::spawn_blocking(move || kernel.read_at(&path, offset, length))
+            .await
+            .unwrap_or(Err(ERRNO_IO_RAW))
     }
 
     /// Async wrapper around [`sys_write`].
@@ -578,6 +617,13 @@ fn consume_bytes_out(
     out_buf: *mut u8,
     out_len: usize,
 ) -> Result<Vec<u8>, i32> {
+    if out_buf.is_null() {
+        return if out_len == 0 {
+            Ok(Vec::new())
+        } else {
+            Err(ERRNO_IO_RAW)
+        };
+    }
     unsafe {
         let slice = std::slice::from_raw_parts(out_buf, out_len);
         let v = slice.to_vec();

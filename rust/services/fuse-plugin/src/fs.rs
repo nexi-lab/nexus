@@ -19,13 +19,8 @@
 //! * `lookup` / `getattr` — both route through `sys_stat` on the path
 //!   resolved from inode mapping.  `getattr` returns a `FileAttr`
 //!   synthesised from the stat result.
-//! * `read` — reads the **entire** file via `sys_read` and slices the
-//!   returned buffer by offset / size.  This is correct but wasteful
-//!   for large files; an offset-aware `sys_read` is one of the
-//!   `KernelHandle` extensions tracked for a follow-up nexus-vfs PR.
-//! * `write` — writes the full payload at offset 0 only (effectively
-//!   `O_TRUNC` semantics).  Real offset-aware writes need the same
-//!   `KernelHandle` extension.
+//! * `read` requests the mounted byte interval through the host callback.
+//! * `write` passes the OS offset and payload to the backing filesystem.
 //! * `open` / `release` / `flush` — no-ops; the kernel doesn't carry
 //!   per-fd state.
 //!
@@ -53,7 +48,7 @@ use fuser::{
     ReplyEmpty, ReplyEntry, ReplyOpen, ReplyWrite, Request,
 };
 
-use nexus_plugin_abi::KernelHandle;
+use crate::kernel_callbacks::MountKernel;
 
 use crate::kernel_callbacks::{self, parse_readdir, parse_stat as parse_stat_json};
 use crate::path_index::{join_path, PathIndex};
@@ -88,7 +83,7 @@ fn errno_io() -> Errno {
 fn errno_enoent() -> Errno {
     Errno::from_i32(libc::ENOENT)
 }
-fn stat_errno(rc: i32) -> Errno {
+fn kernel_errno(rc: i32) -> Errno {
     if rc == kernel_callbacks::STAT_NOT_FOUND {
         errno_enoent()
     } else {
@@ -100,7 +95,7 @@ fn errno_einval() -> Errno {
 }
 
 pub struct NexusFs {
-    kernel: KernelHandle,
+    kernel: MountKernel,
     /// Bidirectional inode↔path index shared with the Windows
     /// adapter.  See [`crate::path_index`] for the design rationale
     /// (stable inode-per-path, rename remaps, unlink/rmdir release).
@@ -113,7 +108,7 @@ pub struct NexusFs {
 }
 
 impl NexusFs {
-    pub fn new(kernel: KernelHandle, vfs_root: String) -> Self {
+    pub fn new(kernel: MountKernel, vfs_root: String) -> Self {
         Self {
             kernel,
             paths: Mutex::new(PathIndex::with_root(FUSE_ROOT_RAW, vfs_root)),
@@ -177,7 +172,7 @@ impl NexusFs {
     /// success.  Centralises the path → callback → parse pipeline so
     /// lookup / getattr / readdir share one error mapping.
     fn stat_attr(&self, ino: INodeNo, path: &str) -> Result<FileAttr, Errno> {
-        let json = kernel_callbacks::sys_stat(&self.kernel, path).map_err(stat_errno)?;
+        let json = kernel_callbacks::sys_stat(&self.kernel, path).map_err(kernel_errno)?;
         self.parse_stat(ino, &json).ok_or_else(errno_io)
     }
 }
@@ -267,7 +262,7 @@ impl Filesystem for NexusFs {
             Err(kernel_callbacks::STAT_NOT_FOUND) => {
                 reply.entry(&NEG_ENTRY_TTL, &negative_entry_attr(), Generation(0))
             }
-            Err(rc) => reply.error(stat_errno(rc)),
+            Err(rc) => reply.error(kernel_errno(rc)),
         }
     }
 
@@ -310,24 +305,10 @@ impl Filesystem for NexusFs {
                 return;
             }
         };
-        let full = match kernel_callbacks::sys_read(&self.kernel, &path) {
-            Ok(d) => d,
-            Err(_) => {
-                reply.error(errno_enoent());
-                return;
-            }
-        };
-        // Slice by offset/size.  Once the offset-aware `sys_read`
-        // extension lands in KernelHandle, this becomes a direct
-        // callback pass-through and stops reading the whole file for
-        // every page-sized FUSE read.
-        let start = offset as usize;
-        if start >= full.len() {
-            reply.data(&[]);
-            return;
+        match self.kernel.read_at(&path, offset, u64::from(size)) {
+            Ok(bytes) => reply.data(&bytes),
+            Err(rc) => reply.error(kernel_errno(rc)),
         }
-        let end = (start + size as usize).min(full.len());
-        reply.data(&full[start..end]);
     }
 
     fn write(

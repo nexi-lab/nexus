@@ -385,6 +385,16 @@ async fn create_and_read_file() {
     assert_eq!(data, content);
     assert!(eof);
 
+    assert_eq!(
+        nfs.read(fid, 0, 5).await.unwrap(),
+        (b"hello".to_vec(), false)
+    );
+    assert_eq!(nfs.read(fid, 0, 0).await.unwrap(), (Vec::new(), false));
+    assert_eq!(
+        nfs.read(fid, u64::MAX, 0).await.unwrap(),
+        (Vec::new(), true)
+    );
+
     // Partial read.
     let (data, eof) = nfs.read(fid, 6, 5).await.unwrap();
     assert_eq!(data, b"world");

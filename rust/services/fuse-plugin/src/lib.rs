@@ -75,7 +75,8 @@ mod fs_winfsp;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::sync::Mutex;
 
-use nexus_plugin_abi::{declare_service_plugin, KernelHandle};
+use kernel_callbacks::MountKernel;
+use nexus_plugin_abi::{declare_service_plugin, KernelHandle, KernelReadRangeFn};
 
 /// Plugin state held between `create` and `destroy`.
 ///
@@ -128,7 +129,7 @@ impl FusePlugin {
 #[cfg(target_os = "macos")]
 fn try_nfs_mount(
     plugin: &FusePlugin,
-    kernel: &KernelHandle,
+    kernel: &MountKernel,
     mount_point: &str,
     vfs_root: &str,
     reason: &str,
@@ -140,8 +141,7 @@ fn try_nfs_mount(
         reason = %reason,
         "mounting NFS localhost"
     );
-    let kernel_nfs = unsafe { kernel_handle_clone(kernel) };
-    let nfs_fs = fs_nfs::NexusNfs::new(kernel_nfs, vfs_root.to_string());
+    let nfs_fs = fs_nfs::NexusNfs::with_host(kernel.clone(), vfs_root.to_string());
     match fs_nfs::spawn_nfs_mount(nfs_fs, mount_point) {
         Ok(handle) => {
             eprintln!(
@@ -187,8 +187,28 @@ fn is_mount_live(mount_point: &str) -> bool {
 /// alternative (returning null from `create`) would block the
 /// nexusd-cluster boot path on a recoverable mount failure, which
 /// over-couples plugin lifecycle to operator-environment correctness.
-#[allow(unused_variables)] // _kernel unused on unsupported targets
-fn create_fuse_plugin(_kernel: &KernelHandle) -> Box<FusePlugin> {
+fn create_fuse_plugin(kernel: &KernelHandle) -> Box<FusePlugin> {
+    create_mount(&MountKernel {
+        host: kernel.clone(),
+        read_range: None,
+    })
+}
+
+/// # Safety
+/// The loader supplies a live kernel handle and callbacks for the service lifetime.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_service_create_v2(
+    kernel: *const KernelHandle,
+    read_range: KernelReadRangeFn,
+) -> *mut std::ffi::c_void {
+    let mounted = MountKernel {
+        host: (*kernel).clone(),
+        read_range: Some(read_range),
+    };
+    Box::into_raw(create_mount(&mounted)).cast()
+}
+
+fn create_mount(_kernel: &MountKernel) -> Box<FusePlugin> {
     let plugin = FusePlugin::new();
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -243,14 +263,7 @@ fn create_fuse_plugin(_kernel: &KernelHandle) -> Box<FusePlugin> {
                 }
             }
 
-            // SAFETY: KernelHandle's function pointers and `kernel_ptr`
-            // are documented to remain valid for the plugin's lifetime.
-            // The fuser background session keeps `NexusFs` alive only
-            // while the FUSE event loop runs, which can't outlive the
-            // plugin instance (destroy joins the worker thread before
-            // dropping the box).
-            let kernel_clone = unsafe { kernel_handle_clone(_kernel) };
-            let fs = fs::NexusFs::new(kernel_clone, vfs_root.clone());
+            let fs = fs::NexusFs::new(_kernel.clone(), vfs_root.clone());
 
             // Default fuser::Config is sufficient for cc-tasks-share's
             // flat-file read/write workflow.  Operators who need uid/gid
@@ -339,12 +352,7 @@ fn create_fuse_plugin(_kernel: &KernelHandle) -> Box<FusePlugin> {
         if let Some(mount_point) = mount_point {
             let vfs_root = std::env::var("NEXUS_FUSE_VFS_ROOT").unwrap_or_else(|_| "/".to_string());
 
-            // SAFETY: same lifetime contract as the Linux branch —
-            // KernelHandle's pointers remain valid for the plugin's
-            // lifetime, and the FileSystemHost holds NexusWinFsp only
-            // while the dispatcher runs (destroy stops it first).
-            let kernel_clone = unsafe { kernel_handle_clone(_kernel) };
-            let fs = fs_winfsp::NexusWinFsp::new(kernel_clone, vfs_root);
+            let fs = fs_winfsp::NexusWinFsp::new(_kernel.clone(), vfs_root);
 
             // Reasonable defaults for the cc-tasks-share workflow.
             // Operators who need different VolumeParams (sector size,
@@ -424,29 +432,6 @@ fn create_fuse_plugin(_kernel: &KernelHandle) -> Box<FusePlugin> {
     }
 
     Box::new(plugin)
-}
-
-/// Clone the kernel handle so the FUSE thread owns its own copy.
-/// `KernelHandle` is a `#[repr(C)]` bag of function pointers + an
-/// opaque kernel pointer; cloning is just a field-by-field copy.  The
-/// kernel guarantees the underlying state lives at least as long as
-/// any plugin holding a clone (loader holds the `Arc<Kernel>` via the
-/// `DylibRustService` it stores).
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-unsafe fn kernel_handle_clone(src: &KernelHandle) -> KernelHandle {
-    KernelHandle {
-        sys_read: src.sys_read,
-        sys_write: src.sys_write,
-        sys_stat: src.sys_stat,
-        sys_readdir: src.sys_readdir,
-        sys_unlink: src.sys_unlink,
-        sys_mkdir: src.sys_mkdir,
-        sys_rmdir: src.sys_rmdir,
-        sys_rename: src.sys_rename,
-        sys_stat_batch: src.sys_stat_batch,
-        free_buf: src.free_buf,
-        kernel_ptr: src.kernel_ptr,
-    }
 }
 
 /// Plugin-lifecycle `dispatch` — admin-method surface invoked by the

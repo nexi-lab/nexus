@@ -66,7 +66,7 @@ use winfsp::filesystem::{
 };
 use winfsp::FspError;
 
-use nexus_plugin_abi::KernelHandle;
+use crate::kernel_callbacks::MountKernel;
 
 use crate::kernel_callbacks::{self, parse_readdir, parse_stat, DT_DIR, DT_MOUNT};
 use crate::path_index::{join_path, PathIndex};
@@ -167,7 +167,7 @@ pub struct NexusFileContext {
 /// `repr(C)` bag of `extern "C"` fn pointers (trivially shareable),
 /// `paths` is a `Mutex<PathIndex>`, `next_inode` is atomic.
 pub struct NexusWinFsp {
-    kernel: KernelHandle,
+    kernel: MountKernel,
     paths: Mutex<PathIndex>,
     next_inode: AtomicU64,
     /// Kernel-side VFS prefix this mount is rooted at — every WinFsp
@@ -187,7 +187,7 @@ unsafe impl Send for NexusWinFsp {}
 unsafe impl Sync for NexusWinFsp {}
 
 impl NexusWinFsp {
-    pub fn new(kernel: KernelHandle, vfs_root: String) -> Self {
+    pub fn new(kernel: MountKernel, vfs_root: String) -> Self {
         // Normalise `vfs_root` so `to_kernel_path` can rely on a
         // single concat shape: `"" + "/foo"` (root case) vs
         // `"/shared/cc-tasks" + "/foo"` (nested case).  Treat
@@ -441,15 +441,13 @@ impl FileSystemContext for NexusWinFsp {
         if context.is_dir {
             return Err(FspError::NTSTATUS(STATUS_NOT_A_DIRECTORY));
         }
-        let full = kernel_callbacks::sys_read(&self.kernel, &context.path)
+        let count = buffer.len().min(u32::MAX as usize);
+        let bytes = self
+            .kernel
+            .read_at(&context.path, offset, count as u64)
             .map_err(|e| FspError::NTSTATUS(errno_to_status(e)))?;
-        let start = offset as usize;
-        if start >= full.len() {
-            return Ok(0);
-        }
-        let n = (full.len() - start).min(buffer.len());
-        buffer[..n].copy_from_slice(&full[start..start + n]);
-        Ok(n as u32)
+        buffer[..bytes.len()].copy_from_slice(&bytes);
+        Ok(bytes.len() as u32)
     }
 
     fn write(

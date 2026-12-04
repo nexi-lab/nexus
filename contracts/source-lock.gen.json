@@ -5,7 +5,7 @@
     "hand-maintained pin would defeat the point."
   ],
   "source": "https://github.com/nexi-lab/nexus-vfs",
-  "rev": "fb2be0de90bf9ce4b9f80cd22f5389ed704fd9d5",
+  "rev": "1834ba5333b757161526c40649207c6401c1ccdf",
   "files": [
     {
       "path": "contracts/vendor/nexus-vfs.gen/existing-zone-id-ref.schema.gen.json",

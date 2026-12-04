@@ -436,6 +436,14 @@ def test_peer_reads_last_byte_of_a_large_mounted_file(
         assert (
             runbook_helpers.vfs_read_range(reader_grpc, path, size - 1, 1, api_key=api_key) == b"Z"
         )
+        mounted_path = topology.mount_path_for_vfs(path)
+        for container in [writer, reader]:
+            tail = runbook_helpers.docker_exec(
+                container,
+                ["dd", f"if={mounted_path}", "bs=1", f"skip={size - 1}", "count=1"],
+                check=True,
+            )
+            assert tail.stdout == "Z", (container, tail.stderr)
         after = runbook_helpers.vfs_stat(reader_grpc, path, api_key=api_key)["result"]
         assert (after["size"], after["lastWriterAddress"]) == (size, origin)
     finally:

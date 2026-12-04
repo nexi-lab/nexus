@@ -379,3 +379,54 @@ class TestPeerSharedCrossNodeByteExact:
                 ["rm", "-rf", f"/host/tasks/{joiner_sess}"],
                 check=False,
             )
+
+
+@pytest.mark.parametrize("founder_writes", [True, False], ids=["founder-origin", "joiner-origin"])
+def test_peer_reads_last_byte_of_a_large_mounted_file(
+    topology: CcTasksTopology, api_key: str, ready_stack: None, founder_writes: bool
+) -> None:
+    from nexus.contracts.constants import MAX_GRPC_MESSAGE_BYTES
+
+    founder = (topology.founder_container, topology.founder_grpc)
+    joiner = (topology.joiner_container, topology.joiner_grpc)
+    (writer, writer_grpc), (reader, reader_grpc) = (
+        (founder, joiner) if founder_writes else (joiner, founder)
+    )
+    name = f"tail-{uuid.uuid4().hex}"
+    physical = f"/host/tasks/{name}"
+    path = f"/shared/cc-tasks/{name}"
+    size = MAX_GRPC_MESSAGE_BYTES
+    try:
+        subprocess.run(
+            [
+                "docker",
+                "exec",
+                "-i",
+                writer,
+                "dd",
+                f"of={physical}",
+                "bs=1",
+                f"seek={size - 1}",
+                "count=1",
+            ],
+            input=b"Z",
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        cc_tasks_share_helpers.mount_listdir(writer, topology.fuse_mount_point)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            row = runbook_helpers.vfs_stat(reader_grpc, path, api_key=api_key).get("result", {})
+            if row.get("found") and row["size"] == size:
+                break
+            time.sleep(0.25)
+        else:
+            pytest.fail(f"Peer did not observe {path} with size {size}")
+        for endpoint in [writer_grpc, reader_grpc]:
+            assert (
+                runbook_helpers.vfs_read_range(endpoint, path, size - 1, 1, api_key=api_key) == b"Z"
+            )
+        assert not cc_tasks_share_helpers.host_path_exists(reader, name)
+    finally:
+        runbook_helpers.docker_exec(writer, ["rm", "-f", physical])

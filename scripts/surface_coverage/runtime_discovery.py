@@ -123,7 +123,9 @@ def discover_runtime_exposed_methods(*, data_dir: Path) -> set[str]:
         import nexus
         from nexus.server.fastapi_server import create_app
 
-        nx = nexus.connect(config={"profile": "sandbox", "data_dir": str(data_dir)})
+        nx = nexus.connect(
+            config={"profile": "sandbox", "data_dir": str(data_dir), "metastore_path": ":memory:"}
+        )
         try:
             app = create_app(nexus_fs=nx)
             exposed = getattr(app.state, "exposed_methods", {})

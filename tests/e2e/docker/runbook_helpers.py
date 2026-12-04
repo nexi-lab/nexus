@@ -74,9 +74,10 @@ def topology_from_env() -> RunbookTopology:
 # the operator contract exactly and avoid the legacy Python-fullnode-
 # only `Call("write", ...)` dispatch pattern.
 # ---------------------------------------------------------------------------
+GRPC_MESSAGE_LIMIT = 64 * 1024 * 1024
 GRPC_CHANNEL_OPTIONS = [
-    ("grpc.max_send_message_length", 64 * 1024 * 1024),
-    ("grpc.max_receive_message_length", 64 * 1024 * 1024),
+    ("grpc.max_send_message_length", GRPC_MESSAGE_LIMIT),
+    ("grpc.max_receive_message_length", GRPC_MESSAGE_LIMIT),
 ]
 
 

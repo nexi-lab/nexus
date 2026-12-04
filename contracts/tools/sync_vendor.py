@@ -30,7 +30,9 @@ import urllib.request
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CARGO_TOML = REPO_ROOT / "Cargo.toml"
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from nexus_vfs_revision import resolve_revision  # noqa: E402
+
 VENDOR_DIR = REPO_ROOT / "contracts" / "vendor" / "nexus-vfs.gen"
 SOURCE_LOCK = REPO_ROOT / "contracts" / "source-lock.gen.json"
 MANIFEST_META = REPO_ROOT / "contracts" / "manifests" / "zone-v1.meta.json"
@@ -69,31 +71,6 @@ OWNED_SCHEMAS = [
 ]
 
 CHECK = "--check" in sys.argv
-
-
-def pinned_rev() -> str:
-    """Extract the one revision used by both direct dependency surfaces.
-
-    The in-repo Rust services (http-api among them) were retired when the
-    implementation moved into the pinned nexus-vfs repo — the workspace
-    Cargo.toml is the one remaining pin surface."""
-    revs: set[str] = set()
-    for cargo_toml in (CARGO_TOML,):
-        matches = set(
-            re.findall(
-                r'git\s*=\s*"https://github\.com/nexi-lab/nexus-vfs"\s*,\s*rev\s*=\s*"([0-9a-f]{40})"',
-                cargo_toml.read_text(encoding="utf-8"),
-            )
-        )
-        if not matches:
-            raise SystemExit(f"no nexus-vfs revision found in {cargo_toml}")
-        revs.update(matches)
-    if len(revs) != 1:
-        raise SystemExit(
-            f"expected one nexus-vfs rev across both Cargo manifests, found {sorted(revs)}; "
-            "the source lock derives from the Cargo pin, so this must stay uniform"
-        )
-    return revs.pop()
 
 
 def fetch(url: str) -> bytes:
@@ -181,7 +158,7 @@ def build_manifest() -> bytes:
 
 
 def main() -> int:
-    rev = pinned_rev()
+    rev = resolve_revision(REPO_ROOT / "Cargo.toml")
     entries = []
     contents: dict[Path, bytes] = {}
     for rel in PROJECTIONS:

@@ -385,8 +385,6 @@ class TestPeerSharedCrossNodeByteExact:
 def test_peer_reads_last_byte_of_a_large_mounted_file(
     topology: CcTasksTopology, api_key: str, ready_stack: None, founder_writes: bool
 ) -> None:
-    from nexus.contracts.constants import MAX_GRPC_MESSAGE_BYTES
-
     founder = (topology.founder_container, topology.founder_grpc)
     joiner = (topology.joiner_container, topology.joiner_grpc)
     (writer, writer_grpc), (reader, reader_grpc) = (
@@ -395,7 +393,7 @@ def test_peer_reads_last_byte_of_a_large_mounted_file(
     name = f"tail-{uuid.uuid4().hex}"
     physical = f"/host/tasks/{name}"
     path = f"/shared/cc-tasks/{name}"
-    size = MAX_GRPC_MESSAGE_BYTES
+    size = runbook_helpers.GRPC_MESSAGE_LIMIT
     try:
         subprocess.run(
             [

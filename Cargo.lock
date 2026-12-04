@@ -277,7 +277,7 @@ dependencies = [
 [[package]]
 name = "backends"
 version = "0.1.0"
-source = "git+https://github.com/nexi-lab/nexus-vfs?rev=cd5a3a96bc51226bd128e6b6b9fe8edff12eea63#cd5a3a96bc51226bd128e6b6b9fe8edff12eea63"
+source = "git+https://github.com/nexi-lab/nexus-vfs?rev=63c6b9cb12e4272098751debf4d8ad74be5b7838#63c6b9cb12e4272098751debf4d8ad74be5b7838"
 dependencies = [
  "ahash",
  "base64 0.22.1",
@@ -682,7 +682,7 @@ checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 [[package]]
 name = "contracts"
 version = "0.1.0"
-source = "git+https://github.com/nexi-lab/nexus-vfs?rev=cd5a3a96bc51226bd128e6b6b9fe8edff12eea63#cd5a3a96bc51226bd128e6b6b9fe8edff12eea63"
+source = "git+https://github.com/nexi-lab/nexus-vfs?rev=63c6b9cb12e4272098751debf4d8ad74be5b7838#63c6b9cb12e4272098751debf4d8ad74be5b7838"
 dependencies = [
  "parking_lot",
  "serde",
@@ -2021,7 +2021,7 @@ dependencies = [
 [[package]]
 name = "kernel"
 version = "0.10.1"
-source = "git+https://github.com/nexi-lab/nexus-vfs?rev=cd5a3a96bc51226bd128e6b6b9fe8edff12eea63#cd5a3a96bc51226bd128e6b6b9fe8edff12eea63"
+source = "git+https://github.com/nexi-lab/nexus-vfs?rev=63c6b9cb12e4272098751debf4d8ad74be5b7838#63c6b9cb12e4272098751debf4d8ad74be5b7838"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2103,7 +2103,7 @@ dependencies = [
 [[package]]
 name = "lib"
 version = "0.1.0"
-source = "git+https://github.com/nexi-lab/nexus-vfs?rev=cd5a3a96bc51226bd128e6b6b9fe8edff12eea63#cd5a3a96bc51226bd128e6b6b9fe8edff12eea63"
+source = "git+https://github.com/nexi-lab/nexus-vfs?rev=63c6b9cb12e4272098751debf4d8ad74be5b7838#63c6b9cb12e4272098751debf4d8ad74be5b7838"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2398,7 +2398,7 @@ dependencies = [
 [[package]]
 name = "nexus-plugin-abi"
 version = "0.1.0"
-source = "git+https://github.com/nexi-lab/nexus-vfs?rev=cd5a3a96bc51226bd128e6b6b9fe8edff12eea63#cd5a3a96bc51226bd128e6b6b9fe8edff12eea63"
+source = "git+https://github.com/nexi-lab/nexus-vfs?rev=63c6b9cb12e4272098751debf4d8ad74be5b7838#63c6b9cb12e4272098751debf4d8ad74be5b7838"
 dependencies = [
  "http",
  "tonic",
@@ -4060,7 +4060,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 [[package]]
 name = "subprocess"
 version = "0.1.0"
-source = "git+https://github.com/nexi-lab/nexus-vfs?rev=cd5a3a96bc51226bd128e6b6b9fe8edff12eea63#cd5a3a96bc51226bd128e6b6b9fe8edff12eea63"
+source = "git+https://github.com/nexi-lab/nexus-vfs?rev=63c6b9cb12e4272098751debf4d8ad74be5b7838#63c6b9cb12e4272098751debf4d8ad74be5b7838"
 dependencies = [
  "contracts",
  "kernel",

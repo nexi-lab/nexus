@@ -4,10 +4,18 @@ import uuid
 
 import httpx
 
+from nexus.core.hash_fast import hash_content
+
 
 def test_historical_read_after_overwrite(test_app: httpx.Client, nexus_server: dict) -> None:
-    path = f"/ledger-{uuid.uuid4().hex}"
-    headers = {"Authorization": f"Bearer {nexus_server['api_key']}", "X-Nexus-Zone-Id": "root"}
+    # The cluster root addresses files by path. Both an ordinary name and a
+    # name equal to the replacement content digest are valid storage handles.
+    for name in (f"ledger-{uuid.uuid4().hex}", hash_content(b"second")):
+        _assert_historical_read(test_app, nexus_server["api_key"], f"/{name}")
+
+
+def _assert_historical_read(test_app: httpx.Client, api_key: str, path: str) -> None:
+    headers = {"Authorization": f"Bearer {api_key}", "X-Nexus-Zone-Id": "root"}
     files = "/api/v2/files"
     snapshots = "/api/v2/snapshots"
     first = test_app.post(

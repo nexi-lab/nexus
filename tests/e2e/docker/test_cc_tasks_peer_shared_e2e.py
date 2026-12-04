@@ -381,6 +381,26 @@ class TestPeerSharedCrossNodeByteExact:
             )
 
 
+def _write_sparse_tail(container: str, physical: str, size: int, value: bytes) -> None:
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            container,
+            "dd",
+            f"of={physical}",
+            "bs=1",
+            f"seek={size - 1}",
+            "count=1",
+        ],
+        input=value,
+        capture_output=True,
+        timeout=30,
+        check=True,
+    )
+
+
 @pytest.mark.parametrize("founder_writes", [True, False], ids=["founder-origin", "joiner-origin"])
 def test_peer_reads_last_byte_of_a_large_mounted_file(
     topology: CcTasksTopology, api_key: str, ready_stack: None, founder_writes: bool
@@ -395,23 +415,7 @@ def test_peer_reads_last_byte_of_a_large_mounted_file(
     path = f"/shared/cc-tasks/{name}"
     size = runbook_helpers.GRPC_MESSAGE_LIMIT
     try:
-        subprocess.run(
-            [
-                "docker",
-                "exec",
-                "-i",
-                writer,
-                "dd",
-                f"of={physical}",
-                "bs=1",
-                f"seek={size - 1}",
-                "count=1",
-            ],
-            input=b"Z",
-            capture_output=True,
-            timeout=30,
-            check=True,
-        )
+        _write_sparse_tail(writer, physical, size, b"Z")
         cc_tasks_share_helpers.mount_listdir(writer, topology.fuse_mount_point)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
@@ -425,6 +429,13 @@ def test_peer_reads_last_byte_of_a_large_mounted_file(
             assert (
                 runbook_helpers.vfs_read_range(endpoint, path, size - 1, 1, api_key=api_key) == b"Z"
             )
+        assert not cc_tasks_share_helpers.host_path_exists(reader, name)
+        origin = row["lastWriterAddress"]
+        assert origin
+        _write_sparse_tail(reader, physical, size, b"!")
+        assert (
+            runbook_helpers.vfs_read_range(reader_grpc, path, size - 1, 1, api_key=api_key) == b"Z"
+        )
         mounted_path = topology.mount_path_for_vfs(path)
         for container in [writer, reader]:
             tail = runbook_helpers.docker_exec(
@@ -433,6 +444,8 @@ def test_peer_reads_last_byte_of_a_large_mounted_file(
                 check=True,
             )
             assert tail.stdout == "Z", (container, tail.stderr)
-        assert not cc_tasks_share_helpers.host_path_exists(reader, name)
+        after = runbook_helpers.vfs_stat(reader_grpc, path, api_key=api_key)["result"]
+        assert (after["size"], after["lastWriterAddress"]) == (size, origin)
     finally:
-        runbook_helpers.docker_exec(writer, ["rm", "-f", physical])
+        for container in (reader, writer):
+            runbook_helpers.docker_exec(container, ["rm", "-f", physical])

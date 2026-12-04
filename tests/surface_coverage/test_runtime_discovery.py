@@ -213,6 +213,7 @@ def test_discover_runtime_exposed_methods_sets_resolved_kernel_binary(
     def connect(config: dict[str, str]) -> FakeNexusFs:
         seen["config_profile"] = config["profile"]
         seen["config_data_dir"] = config["data_dir"]
+        seen["config_metastore_path"] = config["metastore_path"]
         seen["during_connect"] = os.environ.get("NEXUS_KERNEL_BINARY")
         return FakeNexusFs()
 
@@ -240,6 +241,7 @@ def test_discover_runtime_exposed_methods_sets_resolved_kernel_binary(
     assert seen == {
         "config_profile": "sandbox",
         "config_data_dir": str(tmp_path / "data"),
+        "config_metastore_path": ":memory:",
         "during_connect": str(kernel_binary),
         "during_create_app": str(kernel_binary),
         "during_close": str(kernel_binary),
@@ -247,10 +249,16 @@ def test_discover_runtime_exposed_methods_sets_resolved_kernel_binary(
     assert "NEXUS_KERNEL_BINARY" not in os.environ
 
 
-def test_discover_runtime_exposed_methods_skips_without_runtime(tmp_path: Path) -> None:
+def test_discovery_uses_its_own_kernel_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     kernel_binary = runtime_discovery.resolve_runtime_kernel_binary(repo_root=Path.cwd())
     if kernel_binary is None:
         pytest.skip(f"requires runtime build: {RUNTIME_BUILD_COMMAND}")
-    methods = discover_runtime_exposed_methods(data_dir=tmp_path)
-    assert isinstance(methods, set)
-    assert methods, "runtime discovery should return at least one exposed method"
+    operator_identity = tmp_path / "operator-identity"
+    operator_identity.mkdir()
+    monkeypatch.setenv("NEXUS_IDENTITY_DIR", str(operator_identity))
+    methods = discover_runtime_exposed_methods(data_dir=tmp_path / "first")
+    assert methods
+    assert discover_runtime_exposed_methods(data_dir=tmp_path / "second") == methods
+    assert list(operator_identity.iterdir()) == []

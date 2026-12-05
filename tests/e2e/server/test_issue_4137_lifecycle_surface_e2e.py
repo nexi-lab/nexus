@@ -118,6 +118,24 @@ def test_version_rollback_restores_selected_bytes(admin_client: httpx.Client) ->
     assert restored.json()["content"] == first
 
 
+@pytest.mark.parametrize("mode", ["metadata", "content"])
+def test_version_diff_after_same_size_overwrite(admin_client: httpx.Client, mode: str) -> None:
+    path = f"/zone/root/user/admin/workspace/diff-{uuid.uuid4().hex}.txt"
+    perf: dict[str, float] = {}
+    _write_file(admin_client, path, "first\n", perf)
+    _write_file(admin_client, path, "other\n", perf)
+
+    diff = _rpc_result(
+        admin_client, "diff_versions", {"path": path, "v1": 1, "v2": 2, "mode": mode}, perf
+    )
+    if mode == "metadata":
+        assert diff["size_delta"] == 0
+        assert diff["content_changed"] is True
+    else:
+        assert "-first" in diff.splitlines()
+        assert "+other" in diff.splitlines()
+
+
 def test_issue_4137_lifecycle_surface_real_e2e(admin_client: httpx.Client) -> None:
     """Drive #4137 runtime APIs through the live daemon HTTP surface."""
     client = admin_client

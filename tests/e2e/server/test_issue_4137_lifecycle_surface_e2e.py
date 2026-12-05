@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
+import pytest
 
 E2E_TIMEOUT_SECONDS = 30.0
 
@@ -88,18 +89,38 @@ def _write_file(client: httpx.Client, path: str, text: str, perf: dict[str, floa
     return _rpc_result(client, "write", {"path": path, "content": _b64(text)}, perf)
 
 
-def test_issue_4137_lifecycle_surface_real_e2e(
-    test_app: httpx.Client, nexus_server: dict[str, Any]
-) -> None:
-    """Drive #4137 runtime APIs through the live daemon HTTP surface."""
-    client = test_app
-    client.headers.update(
+@pytest.fixture
+def admin_client(test_app: httpx.Client, nexus_server: dict[str, Any]) -> httpx.Client:
+    test_app.headers.update(
         {
             "Authorization": f"Bearer {nexus_server['api_key']}",
             "X-Nexus-Subject": "user:admin",
             "X-Nexus-Zone-Id": "root",
         }
     )
+    return test_app
+
+
+def test_version_rollback_restores_selected_bytes(admin_client: httpx.Client) -> None:
+    perf: dict[str, float] = {}
+    path = f"/zone/root/user/admin/workspace/rollback-{uuid.uuid4().hex}.txt"
+    first = "before"
+    second = "replacement bytes"
+    _write_file(admin_client, path, first, perf)
+    _write_file(admin_client, path, second, perf)
+    files = "/api/v2/files/read"
+    live = admin_client.get(files, params={"path": path})
+    live.raise_for_status()
+    assert live.json()["content"] == second
+    _rpc_result(admin_client, "rollback", {"path": path, "version": 1}, perf)
+    restored = admin_client.get(files, params={"path": path})
+    restored.raise_for_status()
+    assert restored.json()["content"] == first
+
+
+def test_issue_4137_lifecycle_surface_real_e2e(admin_client: httpx.Client) -> None:
+    """Drive #4137 runtime APIs through the live daemon HTTP surface."""
+    client = admin_client
     perf: dict[str, float] = {}
     suffix = uuid.uuid4().hex[:8]
 

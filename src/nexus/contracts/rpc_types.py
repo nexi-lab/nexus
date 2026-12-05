@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from nexus.contracts import _vfs_rpc_codes as vfs
+
 
 class RPCErrorCode(Enum):
     """Standard JSON-RPC error codes + custom Nexus error codes."""
@@ -20,17 +22,16 @@ class RPCErrorCode(Enum):
     INVALID_REQUEST = -32600
     METHOD_NOT_FOUND = -32601
     INVALID_PARAMS = -32602
-    INTERNAL_ERROR = -32603
+    INTERNAL_ERROR = vfs.INTERNAL_ERROR
 
-    # Nexus-specific errors — values MUST match Rust RpcErrorCode (SSOT).
-    # See rust/transport/src/grpc.rs  RpcErrorCode enum.
-    FILE_NOT_FOUND = -32007
+    # Nexus-specific errors
+    FILE_NOT_FOUND = vfs.FILE_NOT_FOUND
     FILE_EXISTS = -32001
-    INVALID_PATH = -32004
-    PERMISSION_ERROR = -32003
-    ACCESS_DENIED = -32018
-    VALIDATION_ERROR = -32005
-    CONFLICT = -32006  # Optimistic concurrency conflict
+    INVALID_PATH = vfs.INVALID_PATH
+    PERMISSION_ERROR = vfs.PERMISSION_ERROR
+    ACCESS_DENIED = vfs.ACCESS_DENIED
+    VALIDATION_ERROR = vfs.VALIDATION_ERROR
+    CONFLICT = vfs.CONFLICT  # Optimistic concurrency conflict
 
 
 @dataclass

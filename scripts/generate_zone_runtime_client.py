@@ -3,13 +3,13 @@
 
 from __future__ import annotations
 
-import re
 import sys
 import tempfile
 import urllib.request
 from pathlib import Path
 
 from grpc_tools import protoc
+from nexus_vfs_revision import resolve_revision
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTO_PATH = "proto/nexus/grpc/vfs/zone_runtime.proto"
@@ -20,21 +20,9 @@ OUTPUTS = (
 )
 
 
-def pinned_rev() -> str:
-    revisions = set(
-        re.findall(
-            r'git\s*=\s*"https://github\.com/nexi-lab/nexus-vfs"\s*,\s*rev\s*=\s*"([0-9a-f]{40})"',
-            (ROOT / "Cargo.toml").read_text(encoding="utf-8"),
-        )
-    )
-    if len(revisions) != 1:
-        raise SystemExit(f"expected one workspace nexus-vfs pin, found {sorted(revisions)}")
-    return revisions.pop()
-
-
 def main() -> int:
     check = "--check" in sys.argv
-    revision = pinned_rev()
+    revision = resolve_revision(ROOT / "Cargo.toml")
     url = f"{RAW_BASE}/{revision}/{PROTO_PATH}"
     with urllib.request.urlopen(url, timeout=60) as response:
         source = response.read()

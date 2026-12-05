@@ -21,10 +21,29 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
 import pytest
+
+
+@pytest.fixture(scope="session")
+def node_identity():
+    """Give each independent test node an identity in the owner's temporary directory."""
+
+    @contextmanager
+    def scoped(root: Path) -> Iterator[None]:
+        with pytest.MonkeyPatch.context() as env:
+            env.setenv("NEXUS_IDENTITY_DIR", str(root / "node-identity"))
+            yield
+
+    return scoped
+
+
+@pytest.fixture(autouse=True)
+def _function_node_identity(tmp_path: Path, node_identity) -> Iterator[None]:
+    with node_identity(tmp_path):
+        yield
 
 
 @pytest.fixture(scope="module")

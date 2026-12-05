@@ -12,9 +12,10 @@ from nexus.remote.kernel_client import KernelClient, _resolve_kernel_binary
 
 
 @pytest.fixture(autouse=True)
-def require_cluster_binary():
+def local_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     if shutil.which(_resolve_kernel_binary()) is None:
         pytest.skip("Kernel ownership tests require nexusd-cluster on PATH")
+    monkeypatch.setenv("NEXUS_IDENTITY_DIR", str(tmp_path / "identity"))
 
 
 @pytest.mark.parametrize("cleanup_fails", [False, True])

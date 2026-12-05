@@ -260,16 +260,16 @@ class RPCTransport:
 
         request_by_method: dict[str, Any] = {
             "ZoneCreate": lambda: zone_runtime_pb2.ZoneCreateRequest(
+                peers=payload.get("peers", ()),
                 auth_token=self._auth_token,
                 mutation=mutation,
                 zone_id=str(payload["zone_id"]),
-                peers=list(payload.get("peers") or ()),
             ),
             "ZoneJoin": lambda: zone_runtime_pb2.ZoneJoinRequest(
+                peers=payload.get("peers", ()),
                 auth_token=self._auth_token,
                 mutation=mutation,
                 zone_id=str(payload["zone_id"]),
-                peers=list(payload.get("peers") or ()),
                 learner=bool(payload.get("learner", False)),
             ),
             "ZoneStatus": lambda: zone_runtime_pb2.ZoneStatusRequest(

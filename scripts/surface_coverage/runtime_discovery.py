@@ -119,7 +119,7 @@ def discover_runtime_exposed_methods(*, data_dir: Path) -> set[str]:
             f"`{RUNTIME_BUILD_COMMAND}` or put nexusd-cluster/nexus-cluster on PATH"
         )
 
-    with _temporary_kernel_binary(kernel_binary):
+    with _discovery_kernel(kernel_binary, data_dir):
         import nexus
         from nexus.server.fastapi_server import create_app
 
@@ -166,13 +166,19 @@ def _is_executable_file(path: Path) -> bool:
 
 
 @contextlib.contextmanager
-def _temporary_kernel_binary(kernel_binary: Path) -> Iterator[None]:
-    previous = os.environ.get(_KERNEL_BINARY_ENV)
-    os.environ[_KERNEL_BINARY_ENV] = str(kernel_binary)
+def _discovery_kernel(kernel_binary: Path, data_dir: Path) -> Iterator[None]:
+    """Keep the probe's Node identity with its sandbox across opens."""
+    settings = {
+        _KERNEL_BINARY_ENV: str(kernel_binary),
+        "NEXUS_IDENTITY_DIR": str(data_dir / "identity"),
+    }
+    previous = {key: os.environ.get(key) for key in settings}
+    os.environ.update(settings)
     try:
         yield
     finally:
-        if previous is None:
-            os.environ.pop(_KERNEL_BINARY_ENV, None)
-        else:
-            os.environ[_KERNEL_BINARY_ENV] = previous
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value

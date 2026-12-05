@@ -23,15 +23,18 @@ def _floor_ms(dt: datetime) -> datetime:
 
 
 @pytest.fixture(scope="module")
-async def nexus_fs(tmp_path_factory):
+async def nexus_fs(tmp_path_factory, node_identity):
     """Create a NexusFS instance for testing via factory."""
     base = tmp_path_factory.mktemp("nexus_timestamp")
     (base / "data").mkdir()
     backend = CASLocalBackend(str(base / "data"))
     metadata_store = str(base / "meta")
-    nx = create_nexus_fs(
-        backend=backend, metadata_store=metadata_store, permissions=PermissionConfig(enforce=False)
-    )
+    with node_identity(base):
+        nx = create_nexus_fs(
+            backend=backend,
+            metadata_store=metadata_store,
+            permissions=PermissionConfig(enforce=False),
+        )
     yield nx
     nx.close()
 

@@ -1,13 +1,16 @@
 """An overwritten file must never supply replacement bytes as a historical version."""
 
 import uuid
+from typing import Any
 
 import httpx
 
 from nexus.core.hash_fast import hash_content
 
 
-def test_historical_read_after_overwrite(test_app: httpx.Client, nexus_server: dict) -> None:
+def test_historical_read_after_overwrite(
+    test_app: httpx.Client, nexus_server: dict[str, Any]
+) -> None:
     # The cluster root addresses files by path. Both an ordinary name and a
     # name equal to the replacement content digest are valid storage handles.
     for name in (f"ledger-{uuid.uuid4().hex}", hash_content(b"second")):

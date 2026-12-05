@@ -11,21 +11,6 @@ from typing import Any
 
 import httpx
 
-
-def _e2e_api_key() -> str:
-    """Minted kernel admin key (conftest publishes it as NEXUS_E2E_API_KEY);
-    read at call time because module import happens before any fixture."""
-    import os
-
-    return os.environ.get("NEXUS_E2E_API_KEY", "test-e2e-api-key-12345")
-
-
-API_KEY = _e2e_api_key()
-HEADERS = {
-    "Authorization": f"Bearer {API_KEY}",
-    "X-Nexus-Subject": "user:admin",
-    "X-Nexus-Zone-Id": "root",
-}
 E2E_TIMEOUT_SECONDS = 30.0
 
 
@@ -53,7 +38,6 @@ def _rpc(
         return client.post(
             f"/api/nfs/{method}",
             json=body,
-            headers=HEADERS,
             timeout=E2E_TIMEOUT_SECONDS,
         )
 
@@ -92,7 +76,6 @@ def _http(
     path: str,
     **kwargs: Any,
 ) -> httpx.Response:
-    kwargs.setdefault("headers", HEADERS)
     kwargs.setdefault("timeout", E2E_TIMEOUT_SECONDS)
     return _time_ms(
         perf,
@@ -105,9 +88,18 @@ def _write_file(client: httpx.Client, path: str, text: str, perf: dict[str, floa
     return _rpc_result(client, "write", {"path": path, "content": _b64(text)}, perf)
 
 
-def test_issue_4137_lifecycle_surface_real_e2e(test_app: httpx.Client) -> None:
+def test_issue_4137_lifecycle_surface_real_e2e(
+    test_app: httpx.Client, nexus_server: dict[str, Any]
+) -> None:
     """Drive #4137 runtime APIs through the live daemon HTTP surface."""
     client = test_app
+    client.headers.update(
+        {
+            "Authorization": f"Bearer {nexus_server['api_key']}",
+            "X-Nexus-Subject": "user:admin",
+            "X-Nexus-Zone-Id": "root",
+        }
+    )
     perf: dict[str, float] = {}
     suffix = uuid.uuid4().hex[:8]
 
@@ -118,7 +110,9 @@ def test_issue_4137_lifecycle_surface_real_e2e(test_app: httpx.Client) -> None:
     versions = _rpc_result(client, "list_versions", {"path": version_path}, perf)
     assert isinstance(versions, list)
     assert len(versions) >= 2
-    assert _rpc_result(client, "get_version", {"path": version_path, "version": 1}, perf)
+    assert _rpc_result(client, "get_version", {"path": version_path, "version": 1}, perf) == _b64(
+        "line one\n"
+    )
     diff = _rpc_result(
         client,
         "diff_versions",

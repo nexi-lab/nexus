@@ -98,6 +98,25 @@ fn read_local_connector(drv: &LocalConnectorDriver, path: &str) -> Result<Vec<u8
         .map_err(storage_error_to_plugin_code)
 }
 
+fn read_local_connector_range(
+    drv: &LocalConnectorDriver,
+    path: &str,
+    offset: u64,
+    limit: u64,
+) -> Result<(Vec<u8>, u64), i32> {
+    drv.backend
+        .read_content_range(
+            path,
+            &system_ctx(),
+            contracts::FileRange {
+                offset,
+                length: Some(limit),
+            },
+        )
+        .map(|read| (read.bytes, read.size))
+        .map_err(storage_error_to_plugin_code)
+}
+
 fn write_local_connector(drv: &LocalConnectorDriver, path: &str, data: &[u8]) -> Result<(), i32> {
     let ctx = system_ctx();
     drv.backend
@@ -223,6 +242,7 @@ declare_driver_plugin!("local-connector", LocalConnectorDriver, {
     rmdir: rmdir_local_connector,
     stat: stat_local_connector,
     reference_stat: reference_stat_local_connector,
+    read_range: read_local_connector_range,
 });
 
 #[cfg(test)]
@@ -345,6 +365,24 @@ mod tests {
             Ok(_) => panic!("expected malformed JSON to fail"),
             Err(code) => assert_eq!(code, -2, "malformed JSON must surface as InvalidArgument"),
         }
+    }
+
+    #[test]
+    fn range_reads_return_the_opened_files_size_and_report_missing_files() {
+        let tmp = TempDir::new().unwrap();
+        let drv = fresh_driver_with_root(&tmp);
+        fs::write(tmp.path().join("book"), b"ABCDE").unwrap();
+        for (offset, limit, expected) in [
+            (1, 2, &b"BC"[..]),
+            (4, u64::MAX, b"E"),
+            (5, 9, b""),
+            (0, 0, b""),
+        ] {
+            let (bytes, size) = read_local_connector_range(&drv, "/book", offset, limit).unwrap();
+            assert_eq!(bytes, expected);
+            assert_eq!(size, 5);
+        }
+        assert_eq!(read_local_connector_range(&drv, "/missing", 0, 0), Err(-1));
     }
 
     #[test]

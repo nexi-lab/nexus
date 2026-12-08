@@ -40,7 +40,7 @@ def report(tmp_path: Path, samples: dict, **options: object) -> tuple[int, dict,
     config.write_text(
         json.dumps(
             {
-                "zone": "z",
+                "presence_zone": "z",
                 "operator_argv": probe,
                 "node_config": "private.json",
                 "receiver_observers": {
@@ -89,7 +89,7 @@ def test_partial_sources_and_mounted_paths(tmp_path: Path) -> None:
             {
                 "endpoint": "seed",
                 "mounts": [
-                    {"zone": "z", "mountPath": "/agents", "targetSubtree": "/mounted"},
+                    {"zone": "mailboxes", "mountPath": "/agents", "targetSubtree": "/mounted"},
                     {"zone": "other", "mountPath": "/agents/b", "targetSubtree": "/"},
                 ],
             },
@@ -115,10 +115,12 @@ def test_partial_sources_and_mounted_paths(tmp_path: Path) -> None:
     ]
     assert a["receivers"][1]["build"] is None
     assert a["seat"]["holders"] == 1 and a["seat"]["endpoint"] == "leader"
-    assert b["seat"] is None and b["presence"] == "unknown" and b["registered"]
+    assert a["seat"]["zone"] == "mailboxes" and body["presenceZone"] == "z"
+    assert b["seat"]["zone"] == "other" and b["seat"]["key"] == "/receiver.lock"
+    assert b["presence"] == "unknown" and b["registered"]
     assert c["registered"] is False and c["seat"]["holders"] == 0
-    assert {f["reason"] for f in body["failures"]} == {"unavailable", "unresolved_zone_path"}
-    assert len(calls) == len(samples) + 1
+    assert {f["reason"] for f in body["failures"]} == {"unavailable"}
+    assert len(calls) == len(samples) + 2
 
 
 def test_unavailable_quorum_preserves_receiver_evidence(tmp_path: Path) -> None:
@@ -190,3 +192,35 @@ def test_later_seat_batch_survives_failure(tmp_path: Path) -> None:
     assert code == 1 and len(calls) == 5 and len(body["agents"]) == 65
     assert all(a["seat"] is None for a in body["agents"][:-1])
     assert body["agents"][-1]["seat"]["holders"] == 0
+
+
+def test_missing_mount_keeps_online_actor_without_reading_guessed_key(tmp_path: Path) -> None:
+    samples = {
+        "list-registered-agents": [0, {"endpoint": "seed", "agentNames": ["a"]}],
+        "list-runtime-presence": [
+            0,
+            {
+                "zone": "z",
+                "nodes": [
+                    {
+                        "endpoint": "seed",
+                        "observedAt": "now",
+                        "registryId": "r",
+                        "agents": [{"agent": "a", "presence": "online"}],
+                    }
+                ],
+            },
+        ],
+        "list-zone-mounts": [
+            0,
+            {
+                "endpoint": "seed",
+                "mounts": [{"zone": "z", "mountPath": "/agents-old", "targetSubtree": "/"}],
+            },
+        ],
+    }
+    code, body, calls = report(tmp_path, samples)
+    (row,) = body["agents"]
+    assert code == 1 and len(calls) == 3
+    assert row["registered"] and row["presence"] == "online" and row["seat"] is None
+    assert body["failures"] == [{"source": "seats", "reason": "unresolved_zone_path", "count": 1}]

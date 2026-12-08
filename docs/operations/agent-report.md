@@ -1,18 +1,18 @@
 # Observing agents in a deployment
 
-Run `nexus agent report deployment.json` on an operator host to read one zone's runtime inventories and receiver seats, the control zone's permanent names, and the receiver observers you select. The command writes one JSON document to stdout. Exit status 1 with a document means some sources failed. Start with its `failures` list and retain the verified rows.
+Run `nexus agent report deployment.json` on an operator host to read the selected attendance zone's runtime inventories, the seats on the published mailbox mounts, the control zone's permanent names, and the receiver observers you select. The command writes one JSON document to stdout. Exit status 1 with a document means some sources failed. Start with its `failures` list and retain the verified rows.
 
-A single cloud node needs the Node operator CLI on PATH and an owner-only Node configuration with its endpoint and mTLS file paths. Select a seed that publishes the federation mounts for the actors' public paths.
+A single cloud node needs the Node operator CLI on PATH and an owner-only Node configuration with its endpoint and mTLS file paths. Set `presence_zone` to the zone in which the agents publish attendance. The mailbox mount can belong to a different zone. Its declaration selects the leader for each seat query. Select a seed that publishes the federation mounts for the actors' public paths.
 
 ```json
-{"zone":"shared","node_config":"/etc/nexus/operator.json"}
+{"presence_zone":"root","node_config":"/etc/nexus/operator.json"}
 ```
 
 For several hosts, add the runtime endpoints to `peers`. Configure one existing-owner observer per bridge. An operator may also supply expected names to show during loss of all observations.
 
 ```json
 {
-  "zone": "shared",
+  "presence_zone": "root",
   "node_config": "/etc/nexus/operator.json",
   "operator_argv": ["node", "/opt/nexus-operator/bin/nexus-node-operator.mjs"],
   "peers": ["other-node.example:2126"],

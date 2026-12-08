@@ -16,13 +16,16 @@ Argv = Annotated[list[Name], Field(min_length=1)]
 
 class ReportConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    zone: Name
+    presence_zone: Name
     node_config: Name
     operator_argv: Argv = ["nexus-node-operator"]
     peers: list[Name] = []
     receiver_observers: dict[Name, Argv] = {}
     expected_agents: list[Name] = []
     agents_mount: str = "/agents"
+
+    def operator(self, operation: str, *args: str) -> list[str]:
+        return [*self.operator_argv, operation, self.node_config, *args]
 
     @field_validator("agents_mount")
     @classmethod
@@ -146,30 +149,63 @@ def _read(argv: list[str], schema: type[T], *, partial: bool = False) -> T:
     return value
 
 
-def _seat_keys(config: ReportConfig, actors: list[str], mounts: Mounts) -> dict[str, str]:
+def _seat_keys(
+    config: ReportConfig, actors: list[str], mounts: Mounts
+) -> dict[str, list[tuple[str, str]]]:
     """Resolve public receiver paths against the manifest sampled from this seed."""
     routes = sorted(mounts.mounts, key=lambda m: len(m.mountPath), reverse=True)
     if len({r.mountPath for r in routes}) != len(routes):
         raise SourceUnavailable("ambiguous_mounts")
-    keys = {}
+    keys: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for agent in actors:
         if "/" in agent or "\x00" in agent or agent in {".", ".."}:
             continue
         public = PurePosixPath(config.agents_mount, agent, "receiver.lock")
         for route in routes:
             if public.is_relative_to(route.mountPath):
-                if route.zone == config.zone:
-                    keys[agent] = str(
-                        PurePosixPath(route.targetSubtree, public.relative_to(route.mountPath))
-                    )
+                key = PurePosixPath(route.targetSubtree, public.relative_to(route.mountPath))
+                keys[route.zone].append((agent, str(key)))
                 break
     return keys
 
 
-def collect(config: ReportConfig) -> dict:
-    def operator(operation: str, *args: str) -> list[str]:
-        return [*config.operator_argv, operation, config.node_config, *args]
+def _observe_seats(
+    config: ReportConfig, roster: list[str], manifest: Mounts, failures: list[dict]
+) -> dict[str, dict]:
+    groups = _seat_keys(config, roster, manifest)
+    unresolved = len(roster) - sum(map(len, groups.values()))
+    if unresolved:
+        failures.append({"source": "seats", "reason": "unresolved_zone_path", "count": unresolved})
+    seats = {}
+    for zone, group in groups.items():
+        for entries in batched(group, 64):
+            paths = [path for _, path in entries]
+            try:
+                occupancy = _read(config.operator("observe-locks", zone, *paths), Occupancy)
+                if occupancy.zone != zone or [lock.key for lock in occupancy.locks] != paths:
+                    raise SourceUnavailable("invalid_scope")
+                for (agent, _), lock in zip(entries, occupancy.locks, strict=True):
+                    seats[agent] = {
+                        "holders": lock.unexpiredHolders,
+                        "endpoint": occupancy.endpoint,
+                        "zone": zone,
+                        "key": lock.key,
+                        "observedAtUnixSecs": occupancy.observedAtUnixSecs,
+                    }
+            except SourceUnavailable as exc:
+                failures.append(
+                    {
+                        "source": "seats",
+                        "zone": zone,
+                        "firstAgent": entries[0][0],
+                        "lastAgent": entries[-1][0],
+                        "reason": str(exc),
+                    }
+                )
+    return seats
 
+
+def collect(config: ReportConfig) -> dict:
     failures: list[dict] = []
     hosts: dict[str, dict] = {}
     nodes: dict[str, dict] = {}
@@ -185,19 +221,19 @@ def collect(config: ReportConfig) -> dict:
             (
                 "registrations",
                 "",
-                threads.submit(_read, operator("list-registered-agents"), Registration),
+                threads.submit(_read, config.operator("list-registered-agents"), Registration),
             ),
             (
                 "runtime",
                 "",
                 threads.submit(
                     _read,
-                    operator("list-runtime-presence", config.zone, *config.peers),
+                    config.operator("list-runtime-presence", config.presence_zone, *config.peers),
                     Presence,
                     partial=True,
                 ),
             ),
-            ("mounts", "", threads.submit(_read, operator("list-zone-mounts"), Mounts)),
+            ("mounts", "", threads.submit(_read, config.operator("list-zone-mounts"), Mounts)),
         ]
         sources.extend(
             ("receiver", name, threads.submit(_read, argv, Owner))
@@ -215,7 +251,7 @@ def collect(config: ReportConfig) -> dict:
                     }
                 elif isinstance(sample, Presence):
                     endpoints = {node.endpoint for node in sample.nodes}
-                    if sample.zone != config.zone or len(endpoints) != len(sample.nodes):
+                    if sample.zone != config.presence_zone or len(endpoints) != len(sample.nodes):
                         raise SourceUnavailable("invalid_scope")
                     for missing in sorted(set(config.peers) - endpoints):
                         failures.append(
@@ -258,44 +294,11 @@ def collect(config: ReportConfig) -> dict:
     roster = sorted(actors)
     if manifest and roster:
         try:
-            keys = _seat_keys(config, roster, manifest)
-            if len(keys) != len(roster):
-                failures.append(
-                    {
-                        "source": "seats",
-                        "reason": "unresolved_zone_path",
-                        "count": len(roster) - len(keys),
-                    }
-                )
-            for entries in batched(keys.items(), 64):
-                paths = [path for _, path in entries]
-                try:
-                    occupancy = _read(operator("observe-locks", config.zone, *paths), Occupancy)
-                    if (
-                        occupancy.zone != config.zone
-                        or [lock.key for lock in occupancy.locks] != paths
-                    ):
-                        raise SourceUnavailable("invalid_scope")
-                    for (agent, _), lock in zip(entries, occupancy.locks, strict=True):
-                        seats[agent] = {
-                            "holders": lock.unexpiredHolders,
-                            "endpoint": occupancy.endpoint,
-                            "key": lock.key,
-                            "observedAtUnixSecs": occupancy.observedAtUnixSecs,
-                        }
-                except SourceUnavailable as exc:
-                    failures.append(
-                        {
-                            "source": "seats",
-                            "firstAgent": entries[0][0],
-                            "lastAgent": entries[-1][0],
-                            "reason": str(exc),
-                        }
-                    )
+            seats = _observe_seats(config, roster, manifest, failures)
         except SourceUnavailable as exc:
             failures.append({"source": "mounts", "reason": str(exc)})
     return {
-        "zone": config.zone,
+        "presenceZone": config.presence_zone,
         "registration": registration,
         "mountEndpoint": manifest.endpoint if manifest else None,
         "runtimeNodes": nodes,

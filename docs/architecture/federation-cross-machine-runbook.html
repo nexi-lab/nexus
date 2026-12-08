@@ -274,12 +274,17 @@ tailscale up --login-server https://headscale.sudoprivacy.com --authkey tskey-au
 
 **Never use `tailscale up --reset`.**  It wipes the node key and re-registration loops fail until manual cleanup.  Use plain `tailscale up`, or restart the service, to nudge state.
 
-**1d. Verify connectivity**
+**1d. Verify the encrypted peer path in both directions**
+
+Run these checks on each peer against the other's registered overlay IP:
 
 ```bash
-tailscale status                # both nodes appear
-tailscale ping <other-ip>       # "pong" with latency, ideally "direct" not "via DERP"
+tailscale status
+tailscale ping --c=1 <other-ip>          # discovery path
+tailscale ping --tsmp --c=1 <other-ip>   # packet through WireGuard
 ```
+
+A discovery pong can succeed while encrypted traffic times out. Once the Nexus daemons have started, use the peer endpoint check in Step 4 to confirm that the intended service answers.
 
 **1e. Windows — the GUI must be running**
 
@@ -584,6 +589,18 @@ See `nexus-vfs` `docs/federation-architecture.md` §4.1 for the in-kernel archit
 
 ### Step 4 — Smoke (cross-machine byte-exact read)
 
+For a deployment using node mTLS, query each peer from the other machine using its registered overlay endpoint. Supply the calling node's existing certificate and the configured shared zone. The example uses the cluster TLS server name `nexus-node`:
+
+```bash
+grpcurl -max-time 6 -servername nexus-node \
+  -cacert "$NODE_CA" -cert "$NODE_CERT" -key "$NODE_KEY" \
+  -import-path "$VFS_PROTO_DIR" -proto nexus/grpc/vfs/zone_runtime.proto \
+  -d '{"zone_id":"sharedzone"}' "$PEER_ENDPOINT" \
+  nexus.grpc.vfs.ZoneRuntimeService/ZoneStatus
+```
+
+Check the returned leader and term against the expected zone. After an outage, sample the peer and the local endpoint again to confirm the learner applies at least the leader's previously observed commit index. For an A2A incident, confirm that the receiving thread can read and acknowledge the original message ID.
+
 On A, write a file into `/shared`:
 
 ```bash
@@ -695,6 +712,7 @@ It walks every zone subdirectory, reads ConfState + HardState + log indices dire
 |---|---|---|
 | `tailscale status` shows "Logged out" | Node key expired or reset | Re-register with Headscale; do **not** `tailscale up --reset` (wipes the node key) |
 | `unexpected state: NoState` on Windows; `tailscale up` exits 0 but state never changes | `tailscaled` service running but no GUI driving it | Launch `C:\Program Files\Tailscale\tailscale-ipn.exe` |
+| Discovery ping succeeds and TSMP times out across mixed Tailscale versions | With Tailscale 1.106 or newer, an incorrect peer capability in the Headscale map can prevent a WireGuard handshake | Compare the affected peer's client version and advertised capability. On the receiving client, `tailscale debug netmap \| jq '.Peers[] \| {Name, Cap, version: .Hostinfo.IPNVersion}'` selects these fields. Headscale [v0.29.8](https://github.com/juanfont/headscale/releases/tag/v0.29.8) fixes this mapping. Follow the [upgrade procedure](https://headscale.net/stable/setup/upgrade/) and repeat both checks. |
 | Ping works but TCP `:2126` refused | Firewall blocking, or daemon not running | Check firewall rules + `lsof -i :2126` / `netstat -ano \| findstr :2126` |
 | "via DERP" instead of "direct" | NAT traversal failed | Relay still works (higher latency).  Direct comes back when one side opens a UDP hole |
 | Clash Verge blocks Tailscale | TUN mode intercepts coordination traffic | Add Headscale IP + `100.64.0.0/10` to `route-exclude-address` in the *active profile's* merge file (not just the global one) |

@@ -1,6 +1,7 @@
 # Federation Write Consistency Surface
 
-**Status:** Active (2026-06-23).  Lands in:
+**Status:** Active (2026-06-23). The [cross-machine runbook](../../architecture/federation-cross-machine-runbook.html) covers current role selection and proposal forwarding.
+
 - nexi-lab/nexus-vfs PR #61 (per-call EC/SC primitive + initial activation) **+ PR #63 (activation reverted, primitive kept)**
 - nexi-lab/nexus-vfs PR #62 (operator CLI flag rename — `--as`, not `--as-role`)
 - nexi-lab/nexus PR (this repo): runbook + E2E coverage + this spec
@@ -16,7 +17,7 @@
   * `ZoneConsensus::propose_ec_local` (EC, WAL-first + sync local apply, async replicate to peers).
 * `zone_handle::set_metadata` / `delete_metadata` carry a `Consistency: Sc | Ec` parameter; callers pick per call.
 * The kernel hot path — `ZoneMetaStore::put` / `delete`, which `sys_setattr` / `sys_unlink` drive — **routes through SC today**.  The PR #61 attempt to route it through EC was reverted in PR #63 (see *Why the EC kernel-hot-path activation was deferred* below).
-* `nexusd-cluster join` carries `--as voter|learner` (default `learner` for backward compat).  Operators pick `voter` for symmetric peer workflows (cc-tasks-share Mac↔Win), `learner` for the owner-pattern share-with-readers shape.
+* `nexusd-cluster join` accepts `--as voter|learner` and defaults to `learner`. This selects the node’s role in the voting quorum.
 
 ---
 
@@ -72,19 +73,8 @@ Tracking: file a nexi-lab/nexus-vfs issue for the EC drain hardening before reop
 
 ## Failure modes the current shape does **NOT** close
 
-* **Learner cannot propose SC writes** — every `vfs_write` on a learner surfaces `NotLeader`.  Mitigation: pick `--as voter` for workflows that need symmetric write authority.  Long-term: see the EC kernel-hot-path activation deferral above.
-* **2-voter cluster needs both peers online for any write** — raft majority quorum.  Mitigation: accept the constraint for cc-tasks-share-style symmetric peer workflows (both peers are typically online together), or add a witness for HA (3-voter setup).
-* **Wipe-rejoin of a voter** — voter joiners re-introduce the pre-PR #57 hazard if they go through SSD swap without first transferring their voter slot away.  Mitigation: documented (the `--as voter` runbook callout names this); operator must remove + re-add the voter manually.
-
----
-
-## Operator decision matrix (mirrors runbook §3b)
-
-| Workload | `--as` | Why |
-|----------|--------|-----|
-| Single authoritative writer publishing to many mirror peers (canonical `nexus share` semantics) | `learner` (default) | Wipe-rejoin safe; readers don't affect the owner's quorum |
-| Symmetric 2-peer share, each writes its own subpath (cc-tasks-share Mac↔Win) | `voter` | Equal SC write authority via raft consensus; both peers can propose writes (raft serializes), no contention since each owns its own subpath |
-| Root cluster bootstrap (≥3 voters + optional witness) | `voter` (used by founder + every joiner) | Quorum essential; single-node loss must not lose quorum |
+* SC writes require a reachable leader and voting majority. A learner forwards an authorized operation to the leader. An interrupted forward can leave its submission outcome unknown.
+* Replacing a voting member requires a membership change that preserves quorum. The deployment guide covers role selection for two- and three-voter zones.
 
 ---
 
@@ -105,4 +95,4 @@ When the EC kernel-hot-path activation is reattempted, the originally-planned `t
 * nexus-vfs PR #63 — kernel hot path activation revert + doc / regression-test sync.
 * nexus-vfs `propose_ec_local` (rust/raft/src/raft/node.rs) — the EC write primitive ZoneMetaStore would route to once the EC drain is hardened.
 * Companion runbook section: `docs/architecture/federation-cross-machine-runbook.html` "Consistency model" (between §3g and §4).
-* Manual smoke that motivated the change: 2026-06-22 Mac↔Win Federation L1 over Tailscale.  Substrate proven both directions byte-exact via SC; the bidirectional-write gap for `--as learner` joiners is documented but currently the operator workaround is `--as voter`.
+* The June 22 Mac↔Win smoke exercised cross-machine byte reads and exposed the learner forwarding failure described above.

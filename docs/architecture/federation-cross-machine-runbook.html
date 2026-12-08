@@ -430,10 +430,10 @@ target/release/nexusd-cluster join \
   --as <learner|voter>
 ```
 
-`--as` picks the membership role on `sharedzone` (default `learner`):
+Choose `--as` for the zone's voting quorum. The caller's VFS grants govern write access through either role.
 
-* **`--as learner`** — owner-pattern share.  Joiner gets full replication of `sharedzone` metadata but cannot propose writes (every `vfs_write` on a learner surfaces `NotLeader` today; see [Consistency model](#consistency-model) below).  Doesn't count toward quorum.  Wipe-rejoin safe — losing or replacing a learner has zero quorum impact, so SSD swap / OS reinstall / device migration can't strand the zone in `not leader` deadlock.  Pick this when one side is the authoritative writer and the other side is read-along (canonical `nexus share` semantics).
-* **`--as voter`** — symmetric-peer share.  Joiner counts toward quorum AND can propose SC writes through raft consensus (the joiner forwards proposals to whichever voter currently holds leadership).  Pick this for the cc-tasks-share Mac↔Win pattern where both peers write to their own subpath under `/shared` and want equal write authority.  Caveat: 2-voter setups need both peers online to commit any write — if either drops, the other can't make progress until it returns.  Wipe-rejoin risk re-emerges if a voter goes through SSD swap without first transferring its voter slot away.
+* **`--as learner` (default).** The node follows the replicated log and can forward authorized writes to the leader. A learner can go offline without changing the voting majority. In a one-voter zone the voter must be reachable for a shared lock or stream append to commit.
+* **`--as voter`.** The node participates in elections and counts toward the majority required for a commit. Two voters require both online. Three voters in independent failure domains can continue committing after any one voter goes offline, provided the other two can communicate. Choose voting members by the failures the deployment needs to survive.
 
 Expected last line:
 
@@ -578,12 +578,7 @@ The federation write surface exposes two consistency tiers; today the kernel hot
 | Lock acquire / release, CAS (`put_if_version`), stream WAL append, control-plane (mount install, ConfChange) | SC — `ZoneConsensus::propose` through raft consensus | Same as above | Operations that need linearizability. |
 | Caller-driven EC opt-in via `zone_handle::set_metadata(.., Consistency::Ec)` | EC — `ZoneConsensus::propose_ec_local` (WAL append + local apply, sync return; async raft replication) | ~5–50 µs, no quorum needed | Niche callers that can tolerate async cross-node visibility and want WAL-first persistence without raft consensus.  The kernel hot path stays on SC. |
 
-Practical consequence for the §3b `--as` choice:
-
-* `--as learner` joiners can read everything raft replicates to them but can't write — every `vfs_write` surfaces `NotLeader`.  Wipe-rejoin safe (zero quorum impact).
-* `--as voter` joiners can propose SC writes through raft consensus (the joiner forwards to whoever holds leadership).  2-voter setups need both peers online for any write to commit; pick this only when both peers are reliably online together.
-
-Conflict resolution at the SC tier is raft consensus — strictly serialized.  The cc-tasks-share path-of-least-resistance for the Mac↔Win bidirectional pattern is `--as voter` on both peers; both can propose, raft serializes, no contention because each peer owns its own subpath (`/shared/cc-tasks/<host>/...`).
+For a bidirectional share, both machines can submit authorized writes to the shared zone. The leader orders the committed operations. A laptop acting as a learner can write whenever it can reach a leader with quorum.
 
 See `nexus-vfs` `docs/federation-architecture.md` §4.1 for the in-kernel architecture, and `docs/superpowers/specs/2026-06-23-federation-write-consistency-surface.md` for the design-decision capture.
 
@@ -599,7 +594,11 @@ grpcurl -max-time 6 -servername nexus-node \
   nexus.grpc.vfs.ZoneRuntimeService/ZoneStatus
 ```
 
-Check the returned leader and term against the expected zone. After an outage, sample the peer and the local endpoint again to confirm the learner applies at least the leader's previously observed commit index. For an A2A incident, confirm that the receiving thread can read and acknowledge the original message ID.
+Check the returned leader and term for the configured zone. After an outage, record the leader's commit index and observe the learner apply through that index. Then test a fresh operation through the learner. Log replication and forwarding a new proposal use different RPCs.
+
+For an A2A incident, use the normal client to acquire a short-lived lock on a unique disposable path in the affected shared mount. Release it with the returned lock ID. If it times out, try a different path in the same mount through the leader, with the same caller. A successful leader acquisition alongside a caught-up learner's timeout narrows the fault to the learner's proposal path. Record the running version of that learner. [Learner forwarding regression](https://github.com/nexi-lab/nexus-vfs/pull/722).
+
+For a send reported as `OutcomeUnknown`, keep its original send ID. Read the conversation transcript on the leader with `StreamReadAt`. Compare each frame’s send ID and advance by the returned `nextOffset` until you find the ID or reach EOF. A matching frame confirms the append. A scan ending at EOF only establishes absence in the retained range you read at that time. Leave any retry to the sender's normal reconciliation path with the same ID. Confirm that the receiving thread can read and acknowledge the frame before declaring A2A recovered.
 
 On A, write a file into `/shared`:
 

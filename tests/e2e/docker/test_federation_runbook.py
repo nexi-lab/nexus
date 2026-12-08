@@ -936,24 +936,7 @@ class TestRunbookOperatorErgonomics:
 
 
 class TestFederationWriteConsistencyContract:
-    """Lock down the post-nexus-vfs-#61 per-call EC/SC write contract.
-
-    Today the kernel hot path (``ZoneMetaStore::put`` / ``::delete``)
-    routes through SC (raft consensus) — the EC kernel-hot-path
-    activation attempted in nexus-vfs PR #61 was reverted in PR #63
-    after the EC drain surfaced correctness issues in 1V+1L topologies.
-    Per-call EC remains available via
-    ``zone_handle::set_metadata(.., Consistency::Ec)`` for callers that
-    can tolerate async cross-node visibility, but the cc-tasks-share
-    symmetric-peer path of least resistance is now ``--as voter`` for
-    both peers so SC writes succeed as long as both stay online.
-
-    Today this class only smokes the ``--as voter|learner`` CLI flag
-    landed in PR #62.  When the EC drain hardening lands and the
-    kernel hot path can route through EC again, the original
-    ``test_learner_joiner_writes_via_ec_when_founder_offline``
-    contract test should be reintroduced here.
-    """
+    """Verify the cluster image exposes both Raft membership roles at join."""
 
     def test_join_as_voter_flag_round_trips_through_cli(
         self,

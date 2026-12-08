@@ -17,7 +17,7 @@
   * `ZoneConsensus::propose_ec_local` (EC, WAL-first + sync local apply, async replicate to peers).
 * `zone_handle::set_metadata` / `delete_metadata` carry a `Consistency: Sc | Ec` parameter; callers pick per call.
 * The kernel hot path — `ZoneMetaStore::put` / `delete`, which `sys_setattr` / `sys_unlink` drive — **routes through SC today**.  The PR #61 attempt to route it through EC was reverted in PR #63 (see *Why the EC kernel-hot-path activation was deferred* below).
-* `nexusd-cluster join` accepts `--as voter|learner` and defaults to `learner`. This selects the node’s role in the voting quorum.
+* `nexusd-cluster join` accepts `--as voter|learner` and defaults to `voter`. This selects the node’s role in the voting quorum.
 
 ---
 
@@ -80,8 +80,8 @@ Tracking: file a nexi-lab/nexus-vfs issue for the EC drain hardening before reop
 
 ## Test coverage
 
-* `nexus-vfs` `rust/profiles/cluster/src/main.rs` → `join_cli_accepts_as_voter_and_as_learner_flags` — unit-level pin that `Args::try_parse_from` accepts `--as voter` / `--as learner` and defaults to learner.  Cheap regression sentinel for clap signature drift.
-* `nexus` `tests/e2e/docker/test_federation_runbook.py` → `TestFederationWriteConsistencyContract.test_join_as_voter_flag_round_trips_through_cli` — Docker-level CLI smoke that `nexusd-cluster join --help` keeps mentioning `--as` plus both role enum values.
+* `nexus-vfs` `rust/profiles/cluster/src/lib.rs` → `join_cli_accepts_as_voter_and_as_learner_flags` — unit-level pin that `Args::try_parse_from` accepts `--as voter` / `--as learner` and parses the omitted role as voter.  Cheap regression sentinel for clap signature drift.
+* `nexus` `tests/e2e/docker/test_federation_runbook.py` → `TestFederationWriteConsistencyContract.test_join_as_voter_flag_round_trips_through_cli` — Docker smoke for the packaged `join --help` output verifies both membership options and the voter default.
 
 When the EC kernel-hot-path activation is reattempted, the originally-planned `test_learner_joiner_writes_via_ec_when_founder_offline` should be reintroduced: stop founder, joiner writes via gRPC, joiner reads its own write (RYW), founder comes back, async replication catches up, founder reads byte-exact.
 

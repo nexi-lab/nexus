@@ -216,7 +216,7 @@ flowchart TB
 ```
 
 * **Port 2126** — Raft gRPC + ZoneApiService + VfsService: inter-node consensus, JoinZone / Propose RPCs, and the kernel's VFS server.  The cluster binary's primary listener.
-* **Founder** — the first node; brings up the root zone as a 1-voter cluster, then creates federation zones from env (`NEXUS_FEDERATION_ZONES` / `NEXUS_FEDERATION_MOUNTS`).
+* **Founder** — the first node; brings up the root zone as a 1-voter cluster, then declares the shared zone and its mount with `--cluster-init` and `--cluster-init-mount`.
 * **Joiner** — the second node; brings up its own local root, then `nexusd-cluster join` against the founder to subscribe to a federation zone and write a local DT_MOUNT.
 
 ---
@@ -226,7 +226,7 @@ flowchart TB
 | Requirement | Detail |
 |---|---|
 | `nexus-vfs` checkout (both machines) | Source for the `nexusd-cluster` build.  The `nexus` repo is additionally needed only for service-tier plugins (vault cdylib, etc.). |
-| Rust toolchain (stable) | The cluster binary builds on the `release` profile. |
+| Rust toolchain (source build) | Use the checkout’s `rust-toolchain.toml` and `Cargo.lock`. |
 | Tailscale client (both machines) | Joins the headscale overlay. |
 | Headscale pre-auth key | From IT; enrolls a node into the corporate mesh. |
 | FUSE userspace — for the §3g OS mount | **Linux** `apt install fuse3 libfuse3-3` · **macOS** `brew install macfuse-t` (FUSE-T: MIT-licensed, exposes the libfuse3 ABI, no kernel-extension approval or reboot) · **Windows** `choco install winfsp -y`, then prepend `C:\Program Files (x86)\WinFsp\bin` to `PATH` so the plugin DLL resolves.  Rationale + admin surface live in `rust/services/fuse-plugin/README.md`. |
@@ -348,7 +348,7 @@ On both machines, from a clone of **nexus-vfs**:
 
 ```bash
 git fetch origin main && git checkout main && git pull --ff-only
-cargo build --release -p nexus-cluster --features nexus-cluster/driver-cas-local
+cargo build --locked --release -p nexus-cluster --features nexus-cluster/driver-cas-local
 # binary: target/release/nexusd-cluster (or .exe on Windows)
 ```
 
@@ -358,106 +358,41 @@ Windows extra: open a Developer Command Prompt for VS Build Tools first so `cl.e
 
 ### Step 3 — Bootstrap the cluster
 
-Key contract rules:
+Use the released `nexusd-cluster` on each host, or add the Step 2 build directory to `PATH`. The examples use a POSIX shell. Configure these values in each node’s service environment:
 
-* **`--bootstrap-mode` is required when federation is in play** (PR #4028).  Pass `static` for env-driven topology (`NEXUS_FEDERATION_*` carry the cluster shape, used across first boot and subsequent container restarts), `restart` for operator-managed resume where persisted ConfState is the source of truth (no env needed), `dynamic` for runtime-API-driven setups.
-* **`--peers` lists only the *other* machines.**  Self-listed peers are rejected at parse (PR #4014).
-* **`NEXUS_HOSTNAME` should be the node's Tailscale IP** for unambiguous self-detection across machines.
-* **`NEXUS_DATA_DIR` and `--data-dir` must point to the same directory.**
-* **`--no-tls` is fine for local testing.**  Without it the daemon auto-detects certs in `<data-dir>/tls/`.
-* **Windows MSYS / Git Bash operators**: set `MSYS_NO_PATHCONV=1` in the shell *before* exporting `NEXUS_FEDERATION_MOUNTS`, or single-quote the value (`'NEXUS_FEDERATION_MOUNTS=/shared=sharedzone'`).  Without one of these, the shell rewrites the leading `/shared` into `C:/Program Files/Git/shared` before `nexusd-cluster` ever sees the env var; the daemon then boots with `mount_count=0` and the `/shared` namespace stays un-federated.  Post-nexus-vfs#39 the cluster binary refuses to start in this state and names the workaround in the error; on older binaries the symptom is a silent zero-mount federation that surfaces as downstream raft replication failures hours later.
+| Setting | Value |
+| --- | --- |
+| `NEXUS_DATA_DIR` | Persistent local directory for this node’s zone data and TLS material |
+| `NEXUS_IDENTITY_DIR` | Persistent local directory for this node’s identity and saved join intent |
+| `NEXUS_ADVERTISE_ADDR` | This node’s address reachable from its peers, as `host:port` |
+| `FOUNDER_ENDPOINT` (on the joining machine) | The founder’s advertised `host:port` |
 
-**3a. Founder (machine A, first boot)**
+Use fresh directories for a new deployment and retain them on restart. Allow the data-plane port between peers. Enrollment also needs the founder’s next TCP port, for example 2127 when the data plane uses 2126.
 
-```bash
-rm -rf /tmp/nexus-fed-data && mkdir -p /tmp/nexus-fed-data
-
-NEXUS_HOSTNAME=<A_tailscale_ip> \
-NEXUS_NO_TLS=true \
-NEXUS_FEDERATION_ZONES=sharedzone \
-NEXUS_FEDERATION_MOUNTS=/shared=sharedzone \
-target/release/nexusd-cluster \
-  --bind-addr 0.0.0.0:2126 \
-  --data-dir /tmp/nexus-fed-data \
-  --no-tls \
-  --bootstrap-mode static
-```
-
-Wait for:
-
-```
-Zone 'root' registered (node_id=<A_node_id>, peers=1)
-Zone 'sharedzone' registered ...
-install_mount_apply_cb: slot set parent_zone_id=root
-install_mount_apply_cb: slot set parent_zone_id=sharedzone
-wire_mount: installing distributed locks bound to ROOT zone parent_zone=root mount_path=/shared
-Static topology applied: 1 mounts via raft consensus
-```
-
-The `Static topology applied` line should land within ~400 ms of `Zone 'root' registered` on a healthy 1-voter founder.  If it takes ~10 s and you see a `Forward to leader failed leader=<A_node_id>` warning in between, you're running a pre-nexus-vfs-#25 binary — rebuild.
-
-**3b. Joiner (machine B, first boot)**
-
-Step B-1: bring up B's own local root.
+**3a. Start the founder.** In its service environment, mint a CA-pinned join token with `nexusd-cluster enroll-token` and provide it to the joining machine through your deployment’s secret channel. Start the founder with TLS enabled:
 
 ```bash
-rm -rf /tmp/nexus-fed-data && mkdir -p /tmp/nexus-fed-data
-
-NEXUS_HOSTNAME=<B_tailscale_ip> \
-NEXUS_NO_TLS=true \
-target/release/nexusd-cluster \
-  --bind-addr 0.0.0.0:2126 \
-  --data-dir /tmp/nexus-fed-data \
-  --no-tls \
-  --bootstrap-mode static \
-  > /tmp/nexus-mac.log 2>&1 &
-
-until grep -q "Zone 'root' registered" /tmp/nexus-mac.log; do sleep 1; done
-pkill -f nexusd-cluster
-sleep 2
+nexusd-cluster --cluster-init sharedzone --cluster-init-mount /shared=sharedzone --accept-enrollments
 ```
 
-Step B-2: join A's `sharedzone` (offline subcommand, daemon stopped).
+Wait for the enrollment listener and the `VFS data plane ready` event. The founder owns its CA and keeps its signing key.
+
+**3b. Join a new machine as a learner.** With the joining daemon stopped, configure `NEXUS_JOIN_TOKEN` from the supplied secret and run:
 
 ```bash
-target/release/nexusd-cluster join \
-  "<A_node_id>@<A_tailscale_ip>:2126" \
-  sharedzone \
-  /shared \
-  --hostname <B_tailscale_ip> \
-  --data-dir /tmp/nexus-fed-data \
-  --no-tls \
-  --as <learner|voter>
+export NEXUS_PEERS="$FOUNDER_ENDPOINT"
+nexusd-cluster enroll "$FOUNDER_ENDPOINT" "$NEXUS_JOIN_TOKEN"
+unset NEXUS_JOIN_TOKEN
+nexusd-cluster join "$FOUNDER_ENDPOINT" sharedzone /shared --as learner
+nexusd-cluster
 ```
 
-Choose `--as` for the zone's voting quorum. The caller's VFS grants govern write access through either role.
+Enrollment provisions this node’s own certificate. The explicit zone join selects its role and mounts the zone under its local root. Start subsequent daemon sessions with the same data, identity and advertised endpoint. Check the shared zone on both endpoints in Step 4.
 
-* **`--as learner` (default).** The node follows the replicated log and can forward authorized writes to the leader. A learner can go offline without changing the voting majority. In a one-voter zone the voter must be reachable for a shared lock or stream append to commit.
-* **`--as voter`.** The node participates in elections and counts toward the majority required for a commit. Two voters require both online. Three voters in independent failure domains can continue committing after any one voter goes offline, provided the other two can communicate. Choose voting members by the failures the deployment needs to survive.
+The `join` subcommand defaults to **voter**. On a fresh node, starting the daemon directly with the founder as a peer and a join token also joins the published shared zone as a voter. To add a learner, complete the explicit join above before starting its daemon. VFS grants govern write access through both roles.
 
-Expected last line:
-
-```
-Joined remote zone 'sharedzone' as <learner|voter> (via http://<A_tailscale_ip>:2126); mounted at '/shared' inside zone 'root'
-```
-
-Each node's local root zone owns its DT_MOUNT routing entries.  `join` writes B's DT_MOUNT into B's local root.  A's local root has its own DT_MOUNT for `/shared` (from the `NEXUS_FEDERATION_MOUNTS` env at A's boot).  They do not need to agree on root-zone membership — the parent zone for each side's DT_MOUNT is *that side's* local root.  See [Key design decisions](#key-design-decisions) for the rationale.
-
-Step B-3: restart B's daemon in restart mode.
-
-```bash
-NEXUS_HOSTNAME=<B_tailscale_ip> \
-NEXUS_NO_TLS=true \
-target/release/nexusd-cluster \
-  --bind-addr 0.0.0.0:2126 \
-  --data-dir /tmp/nexus-fed-data \
-  --no-tls \
-  --bootstrap-mode restart \
-  > /tmp/nexus-mac.log 2>&1 &
-sleep 8
-```
-
-Under `restart`, do **not** pass `--peers`, `--bootstrap-new`, `NEXUS_FEDERATION_ZONES`, or `NEXUS_FEDERATION_MOUNTS` — the persisted ConfState and DT_MOUNT entries are the source of truth.
+* **Learner.** Receives the replicated log and can forward authorized writes to the leader. A disconnected learner leaves the voting majority unchanged.
+* **Voter.** Participates in elections and counts toward the commit quorum. A one-voter zone needs that voter for writes. A two-voter zone needs both. Three voters in independent failure domains can still commit after one loss while the surviving two can communicate.
 
 ### Step 3e — Expose host paths via LocalConnector
 
@@ -475,13 +410,10 @@ target/release/nexusd-cluster \
   --mount-driver 'local-connector:root:/tasks:{"local_root":"/home/me/.claude/tasks"}'
 ```
 
-The second segment names the zone the mount lives in.  `root` is the canonical single-node case (same-canonical routing keeps the mount strictly local).  A separate raft zone is the form operators use when the mount needs to compose with future cross-node operator-mount substrate.  Reads and writes through the VFS gRPC surface go straight to the host fs:
+The second segment names the zone the mount lives in.  `root` is the canonical single-node case (same-canonical routing keeps the mount strictly local).  A separate raft zone is the form operators use when the mount needs to compose with future cross-node operator-mount substrate.  To exercise this mount, call the mTLS helper from Step 4 against the node serving the connector:
 
 ```bash
-grpcurl -plaintext \
-  -d '{"path":"/tasks/session-foo/1.json","content":"..."}' \
-  <addr>:2126 \
-  nexus.grpc.vfs.NexusVFSService/Write
+vfs_rpc Write '{"path":"/tasks/session-foo/1.json","content":"e30="}'
 ```
 
 The CI regression for this surface lives in `tests/e2e/docker/test_cc_tasks_share_e2e.py`.  The `--mount-driver` argument's grammar is documented in `KERNEL-ARCHITECTURE.md §10.4a`.
@@ -490,31 +422,14 @@ The CI regression for this surface lives in `tests/e2e/docker/test_cc_tasks_shar
 
 Node A and node B each mount their own LocalConnector under a hostname-namespaced path inside the same federated zone.  Reads on B for a path under A's mount resolve to A's host fs without manual sync — the lazy-observe substrate routes them via Mode B (cold fan-out) on the first read and Mode A (`try_remote_fetch` via `last_writer_address`) on every subsequent read (see `docs/federation-architecture.md §6.7`).
 
-Operator flow (mirrors what `dockerfiles/docker-compose.cc-tasks-share.yml` automates):
+Use the enrolled founder and joiner from Step 3. Add the matching plugin directory and driver declaration to each daemon’s normal startup command:
 
 ```bash
-# On A (founder of sharedzone):
-NEXUS_FEDERATION_ZONES=sharedzone \
-NEXUS_FEDERATION_MOUNTS=/shared=sharedzone \
-nexusd-cluster --bootstrap-mode static \
-  --plugin-dir ./plugins \
-  --mount-driver 'local-connector:sharedzone:/shared/cc-tasks/A:{"local_root":"/home/me/.claude/tasks"}' \
-  ...
+# Founder options
+--plugin-dir ./plugins --mount-driver 'local-connector:sharedzone:/shared/cc-tasks/A:{"local_root":"/home/me/.claude/tasks"}'
 
-# On B (joiner):
-# 1. First boot — daemon ignores --mount-driver because sharedzone is not yet loaded
-#    locally; the substrate explicitly skips operator driver mounts on zones that
-#    don't exist yet, preventing a parallel-bootstrap split-brain.
-nexusd-cluster --bootstrap-mode static \
-  --plugin-dir ./plugins \
-  --mount-driver 'local-connector:sharedzone:/shared/cc-tasks/B:{"local_root":"/home/me/.claude/tasks"}' \
-  ...
-
-# 2. Offline join (daemon stopped) — seeds sharedzone's ConfState + log into B's data dir.
-nexusd-cluster join <A_node_id>@<A_addr> sharedzone /shared --data-dir ./data --hostname B
-
-# 3. Restart — entrypoint auto-detects restart mode; sharedzone replays from disk and
-#    --mount-driver runs successfully because the zone is now loaded.
+# Joiner options
+--plugin-dir ./plugins --mount-driver 'local-connector:sharedzone:/shared/cc-tasks/B:{"local_root":"/home/me/.claude/tasks"}'
 ```
 
 After the restart, reads on B for any path under `/shared/cc-tasks/A/...` route through `/sharedzone/shared` (the federation mount), miss locally, fan out to A, and return A's host-fs bytes.  Subsequent reads take Mode A.  Symmetric on A reading `/shared/cc-tasks/B/...`.
@@ -584,7 +499,7 @@ See `nexus-vfs` `docs/federation-architecture.md` §4.1 for the in-kernel archit
 
 ### Step 4 — Smoke (cross-machine byte-exact read)
 
-For a deployment using node mTLS, query each peer from the other machine using its registered overlay endpoint. Supply the calling node's existing certificate and the configured shared zone. The example uses the cluster TLS server name `nexus-node`:
+For a deployment using node mTLS, query each peer from the other machine using its registered overlay endpoint. Set `NODE_CA`, `NODE_CERT` and `NODE_KEY` to the calling node’s `$NEXUS_DATA_DIR/tls/ca.pem`, `node.pem` and `node-key.pem`, respectively. Set `VFS_PROTO_DIR` to the matching nexus-vfs checkout’s `proto` directory and `PEER_ENDPOINT` to the other node’s advertised `host:port`. The example uses the cluster TLS server name `nexus-node`:
 
 ```bash
 grpcurl -max-time 6 -servername nexus-node \
@@ -600,79 +515,31 @@ For an A2A incident, use the normal client to acquire a short-lived lock on a un
 
 For a send reported as `OutcomeUnknown`, keep its original send ID. Read the conversation transcript on the leader with `StreamReadAt`. Compare each frame’s send ID and advance by the returned `nextOffset` until you find the ID or reach EOF. A matching frame confirms the append. A scan ending at EOF only establishes absence in the retained range you read at that time. Leave any retry to the sender's normal reconciliation path with the same ID. Confirm that the receiving thread can read and acknowledge the frame before declaring A2A recovered.
 
-On A, write a file into `/shared`:
+To check file contents, set `NODE_ENDPOINT` to the local node’s advertised endpoint on each machine. Use that machine’s node certificate and key, the cluster CA and the matching VFS proto directory. The following helper takes the RPC name and its JSON request:
 
 ```bash
-cat > /tmp/write-req.json <<'EOF'
-{"path":"/shared/win-hello.txt","content":"aGVsbG8gZnJvbSB3aW4="}
-EOF
-
-grpcurl -plaintext \
-  -import-path <nexus-vfs-checkout>/proto \
-  -proto nexus/grpc/vfs/vfs.proto \
-  -d @ 127.0.0.1:2126 \
-  nexus.grpc.vfs.NexusVFSService/Write < /tmp/write-req.json
-```
-
-Expected response:
-
-```json
-{
-  "contentId": "win-hello.txt",
-  "size": "14",
-  "gen": "1"
+vfs_rpc() {
+  grpcurl -max-time 12 -servername nexus-node \
+    -cacert "$NODE_CA" -cert "$NODE_CERT" -key "$NODE_KEY" \
+    -import-path "$VFS_PROTO_DIR" -proto nexus/grpc/vfs/vfs.proto \
+    -d "$2" "$NODE_ENDPOINT" "nexus.grpc.vfs.NexusVFSService/$1"
 }
 ```
 
-`contentId` is `"win-hello.txt"` (the path rebased into `sharedzone`) — *not* `"shared/win-hello.txt"`.  Different contentId means the write is still going to the local PathLocalBackend rather than routing through `sharedzone`; that's the symptom that PR #4293 closed.
-
-`Stat` the file to confirm origin tracking:
+In the fresh deployment, write on the founder:
 
 ```bash
-grpcurl -plaintext \
-  -import-path <nexus-vfs-checkout>/proto \
-  -proto nexus/grpc/vfs/vfs.proto \
-  -d '{"path":"/shared/win-hello.txt"}' \
-  127.0.0.1:2126 \
-  nexus.grpc.vfs.NexusVFSService/Stat
+vfs_rpc Write '{"path":"/shared/node-check.txt","content":"aGVsbG8="}'
+vfs_rpc Stat '{"path":"/shared/node-check.txt"}'
 ```
 
-Expected fields:
-
-```json
-{
-  "found": true,
-  "contentId": "win-hello.txt",
-  "zoneId": "sharedzone",
-  "lastWriterAddress": "<A_tailscale_ip>:2126"
-}
-```
-
-`lastWriterAddress` being non-empty is the post-#4294 invariant.  When it's `None`, B's `try_remote_fetch` will fail the origin check before any cross-node RPC fires.
-
-On B, read the same path:
+Check the response for an in-band error. A successful write reports size 5 and Stat reports the file in `sharedzone`. On the joining machine, read the same path using its local endpoint:
 
 ```bash
-grpcurl -plaintext \
-  -import-path <nexus-vfs-checkout>/proto \
-  -proto nexus/grpc/vfs/vfs.proto \
-  -d '{"path":"/shared/win-hello.txt"}' \
-  127.0.0.1:2126 \
-  nexus.grpc.vfs.NexusVFSService/Read
+vfs_rpc Read '{"path":"/shared/node-check.txt"}'
 ```
 
-Expected:
-
-```json
-{
-  "contentId": "win-hello.txt",
-  "content": "aGVsbG8gZnJvbSB3aW4=",
-  "size": "14",
-  "gen": "1"
-}
-```
-
-`base64 -d aGVsbG8gZnJvbSB3aW4=` → `hello from win`.  Byte-exact match with what A wrote = L1 cross-machine federation read passes.
+The returned `content` must equal `aGVsbG8=`, the original five bytes in the gRPC JSON encoding.
 
 ---
 
@@ -680,15 +547,15 @@ Expected:
 
 The choices below are stable invariants of the design.
 
-* **Node IDs are opaque random `u64`.**  Minted on first boot, persisted to `<data-dir>/.node_id`.  Hostname is *not* part of the identity, so a single host re-registers cleanly after a disk wipe (the wipe mints a fresh ID; the old one stays in ConfState as a ghost).
+* **Node IDs persist in `<data-dir>/.node_id`.** Preserve each node’s data and identity directories across restarts. Before replacing a disk, check which zones include the old ID as a voter.
 * **`--peers` lists only the *other* nodes.**  Self enters the cluster through `create_zone` (founder path) or AddNode-on-leader (joiner path), never via env.
-* **Bootstrap mode is explicit.**  The operator declares `static` / `restart` / `dynamic` at boot; a startup validator rejects state × flag combinations that contradict the declared mode.  `static` accepts any data-dir state, so the same env safely covers both first boot and container restart.
+* **Startup uses declared topology and persisted state.** The founder declares the zones it creates. A joining machine uses the founder’s endpoint and its own identity. A restart reopens the node’s existing stores.
 * **DT_MOUNT entries live in the *parent* zone's raft state.**  Both `share --mount-at` and `join` write DT_MOUNT via `propose_set_metadata` on the parent zone.  Each node has its own local root zone with its own DT_MOUNT entries — symmetric either side; nodes share no root-zone membership.
 * **Federation cross-node read is origin-attributed.**  The write side records `last_writer_address` on every entry; on a local backend miss, the reader's `try_remote_fetch` asks that origin's `PeerBlobClient` to fetch the bytes, which the origin routes back through its `VFSRouter`.  The boot-time wiring (`set_self_address`, the blob-fetcher slot, `peer_blob::install`) runs at cluster-binary startup.
 * **`is_leader()` derives from `leader_id()`** — one atomic SSOT, so `is_leader()` is `leader_id() == self`.  A 1-voter founder retries locally instead of RPC-forwarding to itself (which would hairpin on Tailscale).
-* **`share` / `join` are operator escape hatches.**  They open the data directory directly and run with the daemon stopped (redb holds an exclusive lock).  Day-1 deployment uses static-topology env vars at startup; `share` / `join` grow the cluster ad-hoc after it is up.
+* **`share` and `join` open the local store directly.** Stop the daemon on the machine running the subcommand. The remote founder must be reachable during a join.
 * **TLS is on by default; `--no-tls` opts out for local testing.**  With TLS the daemon auto-detects certs in `<data-dir>/tls/`; the founder generates them on first boot and the joiner receives them via the JoinCluster RPC.
-* **Three nodes for production.**  A witness node — a slim build with no VFS surface (`rust/raft/src/bin/witness.rs`) — keeps quorum at 2/3 during one-node-down events.
+* **Three independent voters for single-voter loss.** A connected pair of the three can commit. Validate file content availability separately on the configured storage backends.
 
 ---
 
@@ -699,8 +566,8 @@ The choices below are stable invariants of the design.
 Before grepping logs, ask the binary:
 
 ```bash
-pkill -f nexusd-cluster
-target/release/nexusd-cluster doctor --data-dir /tmp/nexus-fed-data
+# Stop the specific node through its service manager before opening its store.
+nexusd-cluster doctor --data-dir "$NEXUS_DATA_DIR"
 ```
 
 It walks every zone subdirectory, reads ConfState + HardState + log indices directly from redb, and prints a one-screen per-zone summary plus any alarms (`STORAGE_LOCKED`, `STALE_LOG`, …) with operator recovery hints.  Exit code 2 means at least one zone is wedged.  Available post-nexus-vfs#39.
@@ -717,23 +584,13 @@ It walks every zone subdirectory, reads ConfState + HardState + log indices dire
 | Clash Verge blocks Tailscale | TUN mode intercepts coordination traffic | Add Headscale IP + `100.64.0.0/10` to `route-exclude-address` in the *active profile's* merge file (not just the global one) |
 | `nc -zv` to peer succeeds momentarily, then grpcurl times out | Tailscale dropped between the two; or Clash proxy remnant (`127.0.0.1:7897` enabled with nothing listening) intercepting HTTP/2 | Restart Tailscale; clean Clash proxy state (disable system proxy + clear DNS) |
 
-### Bootstrap mode
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| `NEXUS_BOOTSTRAP_MODE is required when bootstrapping federation` | Missing `--bootstrap-mode` flag | Pass `static`, `restart`, or `dynamic` |
-| `bootstrap mode = dynamic, but data dir already holds a 'root' zone` | Dynamic mode requires a fresh data dir; persisted state is reserved for static or restart | Pass `--bootstrap-mode restart` to resume persisted state, or wipe the data dir to start over |
-| `bootstrap mode = dynamic forbids NEXUS_BOOTSTRAP_NEW / NEXUS_PEERS` | Dynamic mode is runtime-API driven; cluster shape arrives via `share` / `join` RPCs, not env | Drop the env/flag, or switch to `--bootstrap-mode static` |
-| `bootstrap mode = restart, but data dir is empty` | First-time boot with `restart` | Use `static` for the first boot |
-| `bootstrap mode = restart forbids NEXUS_PEERS / --peers` | Passing peers under `restart` | Drop the flag — persisted ConfState carries the address book |
-
 ### Raft
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `Zone 'root' registered (peers=1)` then silence | JoinZone went to self or founder unreachable | Check founder is listening on `:2126`; set `NEXUS_HOSTNAME` to the Tailscale IP |
+| `Zone 'root' registered (peers=1)` then silence | JoinZone went to self or founder unreachable | Check founder is listening on `:2126`; verify both advertised `host:port` endpoints |
 | `peer list contains self ...` | Self listed in `--peers` | Remove your own IP from `--peers` (PR #4014's other-only contract) |
-| `to_commit X is out of range [last_index 0]` | Stale raft state from a previous session | Wipe data dir on both sides, restart fresh |
+| `to_commit X is out of range [last_index 0]` | Stale raft state from a previous session | Preserve the stores and inspect the affected member’s committed and applied indices before recovery |
 | `not leader, leader hint: None` | Quorum not formed | Ensure both daemons running and connected |
 | `Clamping inbound raft commit hint` | Follower has empty log, leader sending heartbeats | Normal during catch-up; wait for InstallSnapshot |
 | `Cannot start a runtime from within a runtime` | Old pre-#4011 binary | Rebuild against current main |

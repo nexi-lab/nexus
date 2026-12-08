@@ -938,20 +938,8 @@ class TestRunbookOperatorErgonomics:
 class TestFederationWriteConsistencyContract:
     """Verify the cluster image exposes both Raft membership roles at join."""
 
-    def test_join_as_voter_flag_round_trips_through_cli(
-        self,
-        topology: RunbookTopology,
-    ) -> None:
-        """CLI smoke for ``nexusd-cluster join --as voter|learner``.
-
-        nexus-vfs#61 added the ``--as`` operator-facing flag (default
-        ``learner`` for backward compat); #62 fixed the clap derivation
-        so the flag is actually ``--as`` not ``--as-role``.  Pre-#62
-        the flag would surface as ``unrecognized argument: --as`` at
-        clap parse; this is the cheap regression sentinel that
-        ``nexusd-cluster join --help`` keeps mentioning ``--as`` plus
-        both role enum values.
-        """
+    def test_join_as_voter_flag_round_trips_through_cli(self) -> None:
+        """Verify the packaged CLI advertises the membership options and default."""
         import subprocess
 
         cluster_image = os.environ.get("NEXUS_CLUSTER_IMAGE", "nexusd-cluster:latest")
@@ -974,18 +962,13 @@ class TestFederationWriteConsistencyContract:
             f"`nexusd-cluster join --help` exited non-zero rc={result.returncode}"
             f"\nstdout={result.stdout}\nstderr={result.stderr}"
         )
-        combined = result.stdout + result.stderr
-        assert "--as" in combined, (
-            "`nexusd-cluster join --help` doesn't mention --as flag — "
-            "nexus-vfs#61 CLI surface regressed."
-            f"\nhelp text: {combined[-2000:]}"
-        )
+        help_text = result.stdout + result.stderr
+        _, flag, options = help_text.partition("--as <AS_ROLE>")
+        assert flag, help_text
+        options = options.split("\n      --", 1)[0]
+        assert "[default: voter]" in options, options
         for role in ("voter", "learner"):
-            assert role in combined, (
-                f"`nexusd-cluster join --help` doesn't list `{role}` as a"
-                f" valid --as value — nexus-vfs#61 ValueEnum regressed."
-                f"\nhelp text: {combined[-2000:]}"
-            )
+            assert f"- {role}:" in options, options
 
 
 # ===========================================================================

@@ -5,6 +5,8 @@ Manage AI agents for delegation and multi-agent workflows.
 
 import asyncio
 import inspect
+import json
+from pathlib import Path
 from typing import Any
 
 import click
@@ -68,6 +70,24 @@ def agent() -> None:
         nexus agent delete alice
     """
     pass
+
+
+@agent.command(name="report")
+@click.argument("config", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+def report_cmd(config: Path) -> None:
+    """Observe agent registrations, runtime presence and receivers from a deployment CONFIG."""
+    from pydantic import ValidationError
+
+    from nexus.cli.agent_report import ReportConfig, collect
+
+    try:
+        settings = ReportConfig.model_validate_json(config.read_bytes())
+    except (OSError, ValidationError) as exc:
+        raise click.ClickException("Cannot read deployment report configuration") from exc
+    report = collect(settings)
+    click.echo(json.dumps(report, ensure_ascii=False))
+    if report["failures"]:
+        raise click.exceptions.Exit(1)
 
 
 @agent.command(name="register")

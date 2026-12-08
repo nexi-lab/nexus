@@ -1,0 +1,36 @@
+# Observing agents in a deployment
+
+Run `nexus agent report deployment.json` on an operator host to read one zone's runtime inventories and receiver seats, the control zone's permanent names, and the receiver observers you select. The command writes one JSON document to stdout. Exit status 1 with a document means some sources failed. Start with its `failures` list and retain the verified rows.
+
+A single cloud node needs the Node operator CLI on PATH and an owner-only Node configuration with its endpoint and mTLS file paths. Select a seed that publishes the federation mounts for the actors' public paths.
+
+```json
+{"zone":"shared","node_config":"/etc/nexus/operator.json"}
+```
+
+For several hosts, add the runtime endpoints to `peers`. Configure one existing-owner observer per bridge. An operator may also supply expected names to show during loss of all observations.
+
+```json
+{
+  "zone": "shared",
+  "node_config": "/etc/nexus/operator.json",
+  "operator_argv": ["node", "/opt/nexus-operator/bin/nexus-node-operator.mjs"],
+  "peers": ["other-node.example:2126"],
+  "expected_agents": ["editor"],
+  "receiver_observers": {
+    "desktop": ["scode-acp-bridge", "--observe-codex-owner", "--config", "/home/operator/.config/bridge.json"],
+    "remote-desktop": ["ssh", "-o", "BatchMode=yes", "managed-desktop", "observe-local-codex"]
+  }
+}
+```
+
+Install the Node operator with `list-registered-agents`, `list-runtime-presence`, `list-zone-mounts` and `observe-locks` on the report host. Install the SudoCode SDK containing `--observe-codex-owner` on each receiver host. The remote example uses an operator-provided command that invokes that same bridge option with its absolute local config path. Both commands use the host's own credentials. Command arrays in the deployment file are trusted operator configuration and run under the user's account. Supply absolute file paths. The public agents mount defaults to `/agents` and can be set with `agents_mount`.
+
+| Field | Meaning |
+| --- | --- |
+| `registered` | The name was present at the control-zone quorum read. A missing quorum read yields null. This fact alone cannot verify a particular operation's issuance or the possession of its credential. |
+| `presence`, `onlineAt` | A named registry observed the agent online in the selected zone. Absence of a positive observation yields unknown. The sample time for each endpoint is in `runtimeNodes`. |
+| `receivers` | Each listed thread carries the named observer's attachment, delivery state, input owner and build when reported by the connected process. Several threads or hosts can report the same actor. An empty array means there was no receiver evidence from those observers. Old bridges may leave attachment or build unknown. |
+| `seat` | Unexpired holders of the exclusive receiver lock, sampled using the zone leader's clock at the resolved zone key. A standby process or a healthy client-owned v3 receiver can have zero holders. A null value means the seat could not be observed. |
+
+The readings have individual sample times. A move or disconnect during the command can affect them independently. Receiver observations cover only the configured processes. In a deployment that also runs standalone sessions, the zone inventory and seat query still apply to those actors. The report does not infer their build from an installed executable.

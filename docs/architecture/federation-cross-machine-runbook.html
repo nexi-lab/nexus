@@ -518,7 +518,7 @@ Check the leader and term for the configured zone. Both endpoints should report 
 
 For an A2A incident, use the normal client to acquire a short-lived lock on a unique disposable path in the affected shared mount. Release it with the returned lock ID. If it times out, try a different path in the same mount through the leader, with the same caller. A successful leader acquisition alongside a caught-up learner's timeout narrows the fault to the learner's proposal path. Record the running version of that learner. [Learner forwarding regression](https://github.com/nexi-lab/nexus-vfs/pull/722).
 
-For a send reported as `OutcomeUnknown`, keep its original send ID. Read the conversation transcript on the leader with `StreamReadAt`. Compare each frame’s send ID and advance by the returned `nextOffset` until you find the ID or reach EOF. A matching frame confirms the append. A scan ending at EOF only establishes absence in the retained range you read at that time. Leave any retry to the sender's normal reconciliation path with the same ID. Confirm that the receiving thread can read and acknowledge the frame before declaring A2A recovered.
+For a send reported as `OutcomeUnknown`, keep its original send ID. Read the conversation transcript on the leader with `StreamReadAt`. Compare each frame’s send ID and advance by the returned `nextOffset` until you find the ID or reach EOF. A matching frame confirms the append. A scan ending at EOF only establishes absence in the retained range you read at that time. Leave any retry to the sender's normal reconciliation path with the same ID.
 
 To check file contents, set `NODE_ENDPOINT` to the local node’s advertised endpoint on each machine. Use that machine’s node certificate and key, the cluster CA and the matching VFS proto directory. The following helper takes the RPC name and its JSON request:
 
@@ -542,6 +542,23 @@ vfs_rpc Read '{"path":"/shared/node-check.txt"}'
 ```
 
 The returned `content` must equal `aGVsbG8=`, the original five bytes in the gRPC JSON encoding.
+
+### Verify bidirectional SudoCode mailbox delivery
+
+Use two designated test threads on different nodes in the shared zone. Keep both threads open across the connectivity recovery.
+
+1. From the first thread, call `scode_send` with the receiving actor as `to`, a unique marker as `message`, and a short `summary`. Record `routing.mailbox_path` from the successful send. If the send was queued or its outcome is unknown, follow its original send ID through reconciliation.
+2. In the receiving thread, read the marker with `scode_inbox`. Follow each continuation through the final ACK token. Record the exclusive end of the frame (for example, `3-4` ends at `4`), then call `scode_inbox` with `{"ack":["<token>"]}`. Record the ACK result separately from the send result.
+3. On **each node**, set `TRANSCRIPT` to the recorded mailbox path and `RECEIVER` to the receiving actor's registered name. Read its durable position using the local `vfs_rpc` helper from Step 4 and `jq`:
+
+```bash
+set -o pipefail
+register="${TRANSCRIPT%/transcript}/readers/$RECEIVER"
+vfs_rpc Read "$(jq -nc --arg path "$register" '{path:$path}')" |
+  jq -er 'select(.isError != true) | .content | @base64d | fromjson | .read_offset | numbers'
+```
+
+After both nodes apply the ACK, each position must reach or exceed the recorded end. If the marker is readable but the position stays below that end on both caught-up nodes, the receiver's durable ACK is still outstanding at observation time. A failed register read leaves its position unknown. Swap sender and receiver and repeat with a fresh marker to verify the reverse direction.
 
 ---
 

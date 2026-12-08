@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796582786309,
+  "lastUpdate": 1796709312214,
   "repoUrl": "https://github.com/nexi-lab/nexus",
   "entries": {
     "Benchmark": [
@@ -41474,6 +41474,266 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000031290782098865455",
             "extra": "mean: 628.842303509794 usec\nrounds: 3163"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "elfenlieds7",
+            "username": "elfenlieds7",
+            "email": "elfenliedsp@gmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "cac294ff8d934235845b70690a0d759e01ba1d8b",
+          "message": "Merge pull request #4955 from nexi-lab/fix/isolated-surface-discovery\n\nIsolate the runtime API inventory from the operator node identity",
+          "timestamp": "2026-12-04T23:33:19Z",
+          "url": "https://github.com/nexi-lab/nexus/commit/cac294ff8d934235845b70690a0d759e01ba1d8b"
+        },
+        "date": 1796709310408,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_full_control_plane_rpc_benchmark.py::test_admin_create_key_rpc_benchmark",
+            "value": 195.07133378708411,
+            "unit": "iter/sec",
+            "range": "stddev: 0.008465475062799446",
+            "extra": "mean: 5.126329843479089 msec\nrounds: 115"
+          },
+          {
+            "name": "tests/benchmarks/test_full_control_plane_rpc_benchmark.py::test_admin_list_keys_rpc_benchmark",
+            "value": 435.67284177162315,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0001292304679879973",
+            "extra": "mean: 2.2953002898541777 msec\nrounds: 138"
+          },
+          {
+            "name": "tests/benchmarks/test_full_control_plane_rpc_benchmark.py::test_admin_get_key_rpc_benchmark",
+            "value": 1419.467896101523,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00002147944141019692",
+            "extra": "mean: 704.4893391012475 usec\nrounds: 578"
+          },
+          {
+            "name": "tests/benchmarks/test_full_control_plane_rpc_benchmark.py::test_admin_update_key_rpc_benchmark",
+            "value": 441.91921885616705,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005101154597723335",
+            "extra": "mean: 2.2628570049257655 msec\nrounds: 203"
+          },
+          {
+            "name": "tests/benchmarks/test_full_control_plane_rpc_benchmark.py::test_admin_revoke_key_rpc_benchmark",
+            "value": 164.75486795944474,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0016895225149701285",
+            "extra": "mean: 6.069623388889214 msec\nrounds: 90"
+          },
+          {
+            "name": "tests/benchmarks/test_full_control_plane_rpc_benchmark.py::test_audit_list_rpc_benchmark",
+            "value": 24555.010268335605,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000035598093618313185",
+            "extra": "mean: 40.724886248145 usec\nrounds: 10435"
+          },
+          {
+            "name": "tests/benchmarks/test_full_control_plane_rpc_benchmark.py::test_audit_export_rpc_benchmark",
+            "value": 1900.7929918884552,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00003267862759813356",
+            "extra": "mean: 526.0962157728133 usec\nrounds: 913"
+          },
+          {
+            "name": "tests/benchmarks/test_full_control_plane_rpc_benchmark.py::test_events_replay_rpc_benchmark",
+            "value": 32761.046460846606,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000002812867063315528",
+            "extra": "mean: 30.524055487516872 usec\nrounds: 8993"
+          },
+          {
+            "name": "tests/benchmarks/test_full_control_plane_rpc_benchmark.py::test_governance_alerts_rpc_benchmark",
+            "value": 61499.69874852259,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000022829617911543412",
+            "extra": "mean: 16.260242250764247 usec\nrounds: 10485"
+          },
+          {
+            "name": "tests/benchmarks/test_full_control_plane_rpc_benchmark.py::test_governance_rings_rpc_benchmark",
+            "value": 49967.96837861924,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000026512222018781263",
+            "extra": "mean: 20.012820862012262 usec\nrounds: 14687"
+          },
+          {
+            "name": "tests/benchmarks/test_full_control_plane_rpc_benchmark.py::test_governance_status_rpc_benchmark",
+            "value": 39790.40477755906,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000002881021310309137",
+            "extra": "mean: 25.131687038378125 usec\nrounds: 13270"
+          },
+          {
+            "name": "tests/benchmarks/test_rebac_filter_chain_latency.py::test_filter_chain_inherited_grants_stay_bulk",
+            "value": 137.52757065769333,
+            "unit": "iter/sec",
+            "range": "stddev: 0.011310138458769402",
+            "extra": "mean: 7.271269282353601 msec\nrounds: 85"
+          },
+          {
+            "name": "tests/benchmarks/test_rebac_latency.py::TestL1CacheHit::test_l1_cache_hit_latency",
+            "value": 17245.85105086308,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010011017546819813",
+            "extra": "mean: 57.9849609654349 usec\nrounds: 25977"
+          },
+          {
+            "name": "tests/benchmarks/test_rebac_latency.py::TestBoundaryCacheHit::test_boundary_cache_hit_latency",
+            "value": 8015.306299348884,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00002138250915876712",
+            "extra": "mean: 124.76129578244989 usec\nrounds: 12756"
+          },
+          {
+            "name": "tests/benchmarks/test_rebac_latency.py::TestLeopardIndexHit::test_leopard_group_check_latency",
+            "value": 1698.7351294148834,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000047029647300791594",
+            "extra": "mean: 588.6732914886163 usec\nrounds: 3043"
+          },
+          {
+            "name": "tests/benchmarks/test_rebac_latency.py::TestDirectGrantTraversal::test_direct_grant_latency",
+            "value": 8098.865351556945,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000022612789456930576",
+            "extra": "mean: 123.47408638023073 usec\nrounds: 13128"
+          },
+          {
+            "name": "tests/benchmarks/test_rebac_latency.py::TestDeepInheritanceTraversal::test_deep_inheritance_latency",
+            "value": 585.9423206305034,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00028062035220898895",
+            "extra": "mean: 1.706652625678155 msec\nrounds: 1106"
+          },
+          {
+            "name": "tests/benchmarks/test_rebac_latency.py::TestBulkPermissionCheck::test_bulk_check_latency",
+            "value": 4329.001204405201,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000535085412592595",
+            "extra": "mean: 231.0001667318544 usec\nrounds: 7689"
+          },
+          {
+            "name": "tests/benchmarks/test_rebac_latency.py::TestDenialLatency::test_denial_latency",
+            "value": 74896.33132880439,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000018886988981139838",
+            "extra": "mean: 13.35178882941373 usec\nrounds: 51134"
+          },
+          {
+            "name": "tests/benchmarks/test_rebac_latency.py::TestCachedConsistencyLatency::test_cached_consistency_latency",
+            "value": 17280.487183665602,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000012365747547430825",
+            "extra": "mean: 57.86873884812988 usec\nrounds: 28650"
+          },
+          {
+            "name": "tests/benchmarks/test_rebac_latency.py::TestCrossZoneInvalidationLatency::test_read_fence_check_latency",
+            "value": 5800900.816928505,
+            "unit": "iter/sec",
+            "range": "stddev: 1.9633135420974595e-8",
+            "extra": "mean: 172.38701911291872 nsec\nrounds: 120548"
+          },
+          {
+            "name": "tests/benchmarks/test_rebac_latency.py::TestCrossZoneInvalidationLatency::test_read_fence_advance_latency",
+            "value": 4761204.268079298,
+            "unit": "iter/sec",
+            "range": "stddev: 1.561522963388732e-8",
+            "extra": "mean: 210.03089632266645 nsec\nrounds: 111210"
+          },
+          {
+            "name": "tests/benchmarks/test_rebac_latency.py::TestCrossZoneInvalidationLatency::test_durable_stream_publish_latency",
+            "value": 2648725.9638921614,
+            "unit": "iter/sec",
+            "range": "stddev: 1.4096524958949422e-7",
+            "extra": "mean: 377.5399998460216 nsec\nrounds: 1000"
+          },
+          {
+            "name": "tests/benchmarks/test_rebac_latency.py::TestCrossZoneInvalidationLatency::test_invalidation_pipeline_with_durable_stream",
+            "value": 20582.211860604744,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004787875339470506",
+            "extra": "mean: 48.58564311613388 usec\nrounds: 59574"
+          },
+          {
+            "name": "tests/benchmarks/test_search_benchmarks.py::TestPythonRegexBenchmarks::test_python_regex_simple_1k_lines",
+            "value": 117324.5510506164,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000011411306595021202",
+            "extra": "mean: 8.523365238095632 usec\nrounds: 179357"
+          },
+          {
+            "name": "tests/benchmarks/test_search_benchmarks.py::TestPythonRegexBenchmarks::test_python_regex_simple_10k_lines",
+            "value": 12076.844778007315,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006006659620474615",
+            "extra": "mean: 82.80308461205549 usec\nrounds: 22810"
+          },
+          {
+            "name": "tests/benchmarks/test_search_benchmarks.py::TestPythonRegexBenchmarks::test_python_regex_complex_pattern",
+            "value": 9608.443992846467,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000077017168365664",
+            "extra": "mean: 104.07512399973449 usec\nrounds: 20371"
+          },
+          {
+            "name": "tests/benchmarks/test_search_benchmarks.py::TestPythonRegexBenchmarks::test_python_regex_line_by_line",
+            "value": 1401.209450638207,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000048346676895797356",
+            "extra": "mean: 713.6691802531957 usec\nrounds: 2846"
+          },
+          {
+            "name": "tests/benchmarks/test_search_benchmarks.py::TestPythonRegexBenchmarks::test_python_regex_case_insensitive",
+            "value": 407.868340728499,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00018853032345232215",
+            "extra": "mean: 2.4517715648483205 msec\nrounds: 825"
+          },
+          {
+            "name": "tests/benchmarks/test_search_benchmarks.py::TestGlobPatternBenchmarks::test_python_fnmatch_simple",
+            "value": 898.8638579845402,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001981905415135594",
+            "extra": "mean: 1.1125155284830677 msec\nrounds: 1773"
+          },
+          {
+            "name": "tests/benchmarks/test_search_benchmarks.py::TestGlobPatternBenchmarks::test_python_fnmatch_complex",
+            "value": 1540.4560598533456,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000035520463028543186",
+            "extra": "mean: 649.1584057874406 usec\nrounds: 2972"
+          },
+          {
+            "name": "tests/benchmarks/test_search_benchmarks.py::TestGlobPatternBenchmarks::test_rust_glob_simple",
+            "value": 848.773907629498,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00005426192368143442",
+            "extra": "mean: 1.1781700533100206 msec\nrounds: 1707"
+          },
+          {
+            "name": "tests/benchmarks/test_search_benchmarks.py::TestGlobPatternBenchmarks::test_rust_glob_multiple_patterns",
+            "value": 494.1456711178405,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00004290510737943639",
+            "extra": "mean: 2.02369474923828 msec\nrounds: 985"
+          },
+          {
+            "name": "tests/benchmarks/test_search_benchmarks.py::TestGlobPatternBenchmarks::test_rust_glob_recursive_pattern",
+            "value": 1595.1680707985913,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001427653039638974",
+            "extra": "mean: 626.8931896934024 usec\nrounds: 3163"
           }
         ]
       }

@@ -8,6 +8,16 @@ Install Node.js 18 or later on the report host. Extract the VFS Node operator ru
 {"presence_zone":"root","node_config":"operator.json"}
 ```
 
+For an npm installation, run `npm install --save-exact @nexus-ai-fs/vfs-client` in the deployment file's directory and use the following configuration. Select a client version that provides the four operator commands listed below.
+
+```json
+{
+  "presence_zone": "root",
+  "node_config": "operator.json",
+  "operator_argv": ["node", "node_modules/@nexus-ai-fs/vfs-client/bin/nexus-node-operator.mjs"]
+}
+```
+
 For several hosts, add the runtime endpoints to `peers`. Configure one existing-owner observer per bridge. An operator may also supply expected names to show during loss of all observations.
 
 ```json

@@ -4,7 +4,7 @@ from collections import defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from itertools import batched
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from subprocess import DEVNULL, PIPE, TimeoutExpired, run
 from typing import Annotated, Literal, TypeVar
 
@@ -18,7 +18,7 @@ class ReportConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     presence_zone: Name
     node_config: Name
-    operator_argv: Argv = ["nexus-node-operator"]
+    operator_argv: Argv = ["node", "runtime/bin/nexus-node-operator.mjs"]
     peers: list[Name] = []
     receiver_observers: dict[Name, Argv] = {}
     expected_agents: list[Name] = []
@@ -129,9 +129,11 @@ class SourceUnavailable(Exception):
     """Public diagnostic that contains no command line or process output."""
 
 
-def _read(argv: list[str], schema: type[T], *, partial: bool = False) -> T:
+def _read(argv: list[str], schema: type[T], *, cwd: Path, partial: bool = False) -> T:
     try:
-        result = run(argv, stdin=DEVNULL, stdout=PIPE, stderr=DEVNULL, timeout=20, check=False)
+        result = run(
+            argv, cwd=cwd, stdin=DEVNULL, stdout=PIPE, stderr=DEVNULL, timeout=20, check=False
+        )
     except TimeoutExpired:
         raise SourceUnavailable("timed_out") from None
     except (OSError, ValueError):
@@ -170,7 +172,7 @@ def _seat_keys(
 
 
 def _observe_seats(
-    config: ReportConfig, roster: list[str], manifest: Mounts, failures: list[dict]
+    config: ReportConfig, roster: list[str], manifest: Mounts, failures: list[dict], *, cwd: Path
 ) -> dict[str, dict]:
     groups = _seat_keys(config, roster, manifest)
     unresolved = len(roster) - sum(map(len, groups.values()))
@@ -181,7 +183,9 @@ def _observe_seats(
         for entries in batched(group, 64):
             paths = [path for _, path in entries]
             try:
-                occupancy = _read(config.operator("observe-locks", zone, *paths), Occupancy)
+                occupancy = _read(
+                    config.operator("observe-locks", zone, *paths), Occupancy, cwd=cwd
+                )
                 if occupancy.zone != zone or [lock.key for lock in occupancy.locks] != paths:
                     raise SourceUnavailable("invalid_scope")
                 for (agent, _), lock in zip(entries, occupancy.locks, strict=True):
@@ -205,7 +209,7 @@ def _observe_seats(
     return seats
 
 
-def collect(config: ReportConfig) -> dict:
+def collect(config: ReportConfig, *, cwd: Path) -> dict:
     failures: list[dict] = []
     hosts: dict[str, dict] = {}
     nodes: dict[str, dict] = {}
@@ -221,7 +225,9 @@ def collect(config: ReportConfig) -> dict:
             (
                 "registrations",
                 "",
-                threads.submit(_read, config.operator("list-registered-agents"), Registration),
+                threads.submit(
+                    _read, config.operator("list-registered-agents"), Registration, cwd=cwd
+                ),
             ),
             (
                 "runtime",
@@ -230,13 +236,18 @@ def collect(config: ReportConfig) -> dict:
                     _read,
                     config.operator("list-runtime-presence", config.presence_zone, *config.peers),
                     Presence,
+                    cwd=cwd,
                     partial=True,
                 ),
             ),
-            ("mounts", "", threads.submit(_read, config.operator("list-zone-mounts"), Mounts)),
+            (
+                "mounts",
+                "",
+                threads.submit(_read, config.operator("list-zone-mounts"), Mounts, cwd=cwd),
+            ),
         ]
         sources.extend(
-            ("receiver", name, threads.submit(_read, argv, Owner))
+            ("receiver", name, threads.submit(_read, argv, Owner, cwd=cwd))
             for name, argv in config.receiver_observers.items()
         )
         for source, name, task in sources:
@@ -294,7 +305,7 @@ def collect(config: ReportConfig) -> dict:
     roster = sorted(actors)
     if manifest and roster:
         try:
-            seats = _observe_seats(config, roster, manifest, failures)
+            seats = _observe_seats(config, roster, manifest, failures, cwd=cwd)
         except SourceUnavailable as exc:
             failures.append({"source": "mounts", "reason": str(exc)})
     return {

@@ -84,7 +84,7 @@ def report_cmd(config: Path) -> None:
         settings = ReportConfig.model_validate_json(config.read_bytes())
     except (OSError, ValidationError) as exc:
         raise click.ClickException("Cannot read deployment report configuration") from exc
-    report = collect(settings)
+    report = collect(settings, cwd=config.absolute().parent)
     click.echo(json.dumps(report, ensure_ascii=False))
     if report["failures"]:
         raise click.exceptions.Exit(1)

@@ -1,9 +1,11 @@
 """Real CLI and child-process boundaries for the read-only fleet report."""
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from nexus.cli.main import main
@@ -224,3 +226,31 @@ def test_missing_mount_keeps_online_actor_without_reading_guessed_key(tmp_path: 
     assert code == 1 and len(calls) == 3
     assert row["registered"] and row["presence"] == "online" and row["seat"] is None
     assert body["failures"] == [{"source": "seats", "reason": "unresolved_zone_path", "count": 1}]
+
+
+def test_default_operator_uses_packaged_runtime_beside_config(tmp_path: Path) -> None:
+    if shutil.which("node") is None:
+        pytest.skip("Node.js is required to execute the operator")
+    deployment = tmp_path / "operator installation"
+    entry = deployment / "runtime/bin/nexus-node-operator.mjs"
+    entry.parent.mkdir(parents=True)
+    entry.write_text(
+        """import { readFileSync } from "node:fs";
+const [operation, config] = process.argv.slice(2);
+const { endpoint } = JSON.parse(readFileSync(config, "utf8"));
+const samples = {
+  "list-registered-agents": {endpoint, agentNames: []},
+  "list-runtime-presence": {zone: "root", nodes: [{endpoint, observedAt: "now", registryId: "r", agents: []}]},
+  "list-zone-mounts": {endpoint, mounts: []}
+};
+console.log(JSON.stringify(samples[operation]));
+"""
+    )
+    (deployment / "node.json").write_text(json.dumps({"endpoint": "seed"}))
+    config = deployment / "deployment.json"
+    config.write_text(json.dumps({"presence_zone": "root", "node_config": "node.json"}))
+
+    result = CliRunner().invoke(main, ["agent", "report", str(config)], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    body = json.loads(result.output)
+    assert body["failures"] == [] and body["registration"]["endpoint"] == "seed"

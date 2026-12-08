@@ -387,7 +387,7 @@ nexusd-cluster join "$FOUNDER_ENDPOINT" sharedzone /shared --as learner
 nexusd-cluster
 ```
 
-Enrollment provisions this node’s own certificate. The explicit zone join selects its role and mounts the zone under its local root. Start subsequent daemon sessions with the same data, identity and advertised endpoint. Check the shared zone on both endpoints in Step 4.
+Enrollment provisions this node’s own certificate. The explicit join selects the role and mounts the whole zone at `/shared`. Keep this path distinct from discovered subtree mounts such as `/agents`, which exposes only `sharedzone:/agents`. Start subsequent daemon sessions with the same data, identity and advertised endpoint. Check the shared zone on both endpoints in Step 4.
 
 The `join` subcommand defaults to **voter**. On a fresh node, starting the daemon directly with the founder as a peer and a join token also joins the published shared zone as a voter. To add a learner, complete the explicit join above before starting its daemon. VFS grants govern write access through both roles.
 
@@ -502,14 +502,19 @@ See `nexus-vfs` `docs/federation-architecture.md` §4.1 for the in-kernel archit
 For a deployment using node mTLS, query each peer from the other machine using its registered overlay endpoint. Set `NODE_CA`, `NODE_CERT` and `NODE_KEY` to the calling node’s `$NEXUS_DATA_DIR/tls/ca.pem`, `node.pem` and `node-key.pem`, respectively. Set `VFS_PROTO_DIR` to the matching nexus-vfs checkout’s `proto` directory and `PEER_ENDPOINT` to the other node’s advertised `host:port`. The example uses the cluster TLS server name `nexus-node`:
 
 ```bash
-grpcurl -max-time 6 -servername nexus-node \
-  -cacert "$NODE_CA" -cert "$NODE_CERT" -key "$NODE_KEY" \
-  -import-path "$VFS_PROTO_DIR" -proto nexus/grpc/vfs/zone_runtime.proto \
-  -d '{"zone_id":"sharedzone"}' "$PEER_ENDPOINT" \
-  nexus.grpc.vfs.ZoneRuntimeService/ZoneStatus
+node_rpc() {
+  grpcurl -max-time 12 -servername nexus-node \
+    -cacert "$NODE_CA" -cert "$NODE_CERT" -key "$NODE_KEY" \
+    -import-path "$VFS_PROTO_DIR" -proto "$1" -d "$2" "$3" "$4"
+}
+
+node_rpc nexus/grpc/vfs/zone_runtime.proto '{"zone_id":"sharedzone"}' \
+  "$PEER_ENDPOINT" nexus.grpc.vfs.ZoneRuntimeService/ZoneStatus
+node_rpc nexus/raft/transport.proto '{"zone_id":"sharedzone"}' \
+  "$PEER_ENDPOINT" nexus.raft.ZoneApiService/GetClusterInfo
 ```
 
-Check the returned leader and term for the configured zone. After an outage, record the leader's commit index and observe the learner apply through that index. Then test a fresh operation through the learner. Log replication and forwarding a new proposal use different RPCs.
+Check the leader and term for the configured zone. Both endpoints should report the same membership in `GetClusterInfo.config`. For Step 3, verify the founder’s ID under `voters` and the joining node’s ID under `learners`. After an outage, record the leader's commit index and observe the learner apply through that index. Then test a fresh operation through the learner. Log replication and forwarding a new proposal use different RPCs.
 
 For an A2A incident, use the normal client to acquire a short-lived lock on a unique disposable path in the affected shared mount. Release it with the returned lock ID. If it times out, try a different path in the same mount through the leader, with the same caller. A successful leader acquisition alongside a caught-up learner's timeout narrows the fault to the learner's proposal path. Record the running version of that learner. [Learner forwarding regression](https://github.com/nexi-lab/nexus-vfs/pull/722).
 
@@ -519,10 +524,7 @@ To check file contents, set `NODE_ENDPOINT` to the local node’s advertised end
 
 ```bash
 vfs_rpc() {
-  grpcurl -max-time 12 -servername nexus-node \
-    -cacert "$NODE_CA" -cert "$NODE_CERT" -key "$NODE_KEY" \
-    -import-path "$VFS_PROTO_DIR" -proto nexus/grpc/vfs/vfs.proto \
-    -d "$2" "$NODE_ENDPOINT" "nexus.grpc.vfs.NexusVFSService/$1"
+  node_rpc nexus/grpc/vfs/vfs.proto "$2" "$NODE_ENDPOINT" "nexus.grpc.vfs.NexusVFSService/$1"
 }
 ```
 

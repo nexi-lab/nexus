@@ -67,6 +67,7 @@ def test_partial_sources_and_mounted_paths(tmp_path: Path) -> None:
         "threadId": "t",
         "state": "delivery_blocked",
         "receiverAttached": True,
+        "inputOwner": "client",
         "build": {"version": "1"},
     }
     samples = {
@@ -115,6 +116,8 @@ def test_partial_sources_and_mounted_paths(tmp_path: Path) -> None:
         ("owner-one", True),
         ("owner-two", True),
     ]
+    assert a["receivers"][0]["inputOwner"] == "client"
+    assert a["receivers"][0]["build"]["version"] == "1"
     assert a["receivers"][1]["build"] is None
     assert a["seat"]["holders"] == 1 and a["seat"]["endpoint"] == "leader"
     assert a["seat"]["zone"] == "mailboxes" and body["presenceZone"] == "z"
@@ -125,7 +128,10 @@ def test_partial_sources_and_mounted_paths(tmp_path: Path) -> None:
     assert len(calls) == len(samples) + 2
 
 
-def test_unavailable_quorum_preserves_receiver_evidence(tmp_path: Path) -> None:
+@pytest.mark.parametrize("attachment", [False, None])
+def test_unavailable_quorum_preserves_receiver_evidence(
+    tmp_path: Path, attachment: bool | None
+) -> None:
     samples = {
         key: [1, {}]
         for key in ("list-registered-agents", "list-runtime-presence", "list-zone-mounts")
@@ -139,7 +145,9 @@ def test_unavailable_quorum_preserves_receiver_evidence(tmp_path: Path) -> None:
                 {
                     "actor": "a",
                     "threadId": "t",
-                    "receiverAttached": None,
+                    "receiverAttached": attachment,
+                    "inputOwner": "client",
+                    "build": {"version": "previous"},
                     "state": "delivery_blocked",
                 }
             ],
@@ -150,7 +158,9 @@ def test_unavailable_quorum_preserves_receiver_evidence(tmp_path: Path) -> None:
     (row,) = body["agents"]
     assert row["registered"] is None and row["presence"] == "unknown" and row["seat"] is None
     assert row["receivers"][0]["state"] == "delivery_blocked"
-    assert row["receivers"][0]["receiverAttached"] is None
+    assert row["receivers"][0]["receiverAttached"] is attachment
+    assert row["receivers"][0]["inputOwner"] is None
+    assert row["receivers"][0]["build"] is None
 
 
 def test_confirmed_empty_snapshot_and_cloud_only(tmp_path: Path) -> None:

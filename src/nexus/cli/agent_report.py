@@ -6,9 +6,17 @@ from datetime import UTC, datetime
 from itertools import batched
 from pathlib import Path, PurePosixPath
 from subprocess import DEVNULL, PIPE, TimeoutExpired, run
-from typing import Annotated, Literal, TypeVar
+from typing import Annotated, Literal, Self, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 Name = Annotated[str, Field(min_length=1)]
 Argv = Annotated[list[Name], Field(min_length=1)]
@@ -84,6 +92,14 @@ class Receiver(Observation):
     receiverAttached: StrictBool | None
     inputOwner: Literal["session", "client"] | None = None
     build: Build | None = None
+
+    @model_validator(mode="after")
+    def retain_current_receiver_facts(self) -> Self:
+        # Older observers can include the previous connection's input owner.
+        if self.receiverAttached is not True:
+            self.inputOwner = None
+            self.build = None
+        return self
 
 
 class Owner(Observation):

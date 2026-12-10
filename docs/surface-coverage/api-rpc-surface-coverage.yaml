@@ -803,7 +803,7 @@ operations:
   transports:
     cli:
       name: nexus agent delete
-      source: src/nexus/cli/commands/agent.py:302
+      source: src/nexus/cli/commands/agent.py:322
   profiles:
     lite: unverified
     sandbox: unverified
@@ -820,7 +820,7 @@ operations:
   transports:
     cli:
       name: nexus agent heartbeat
-      source: src/nexus/cli/commands/agent.py:395
+      source: src/nexus/cli/commands/agent.py:415
     grpc_expose:
       name: agent_heartbeat
       source: src/nexus/services/agents/agent_rpc_service.py:862
@@ -840,7 +840,7 @@ operations:
   transports:
     cli:
       name: nexus agent info
-      source: src/nexus/cli/commands/agent.py:214
+      source: src/nexus/cli/commands/agent.py:234
   profiles:
     lite: unverified
     sandbox: unverified
@@ -857,7 +857,7 @@ operations:
   transports:
     cli:
       name: nexus agent list
-      source: src/nexus/cli/commands/agent.py:161
+      source: src/nexus/cli/commands/agent.py:181
   profiles:
     lite: unverified
     sandbox: unverified
@@ -891,7 +891,7 @@ operations:
   transports:
     cli:
       name: nexus agent register
-      source: src/nexus/cli/commands/agent.py:73
+      source: src/nexus/cli/commands/agent.py:93
   profiles:
     lite: unverified
     sandbox: unverified
@@ -919,13 +919,30 @@ operations:
   perf_link: operator/control-plane surface; not on data-plane hot path
   gap_issue: null
   owning_issue: 4137
+- id: agent.report
+  module: agent_log
+  summary: Observe agent registrations, runtime presence and receiver seats across a deployment.
+  transports:
+    cli:
+      name: nexus agent report
+      source: src/nexus/cli/commands/agent.py:75
+  profiles:
+    lite: unverified
+    sandbox: unverified
+    full: unverified
+  usage_example: nexus agent report deployment.json
+  correctness_test: tests/unit/cli/test_agent_report.py::test_partial_sources_and_mounted_paths
+  perf_class: control
+  perf_link: Three installed CLI observations of a local receiver took 1.1 to 1.9 seconds each.
+  gap_issue: null
+  owning_issue: null
 - id: agent.spec
   module: agent_log
   summary: ''
   transports:
     cli:
       name: nexus agent spec
-      source: src/nexus/cli/commands/agent.py:465
+      source: src/nexus/cli/commands/agent.py:485
   profiles:
     lite: unverified
     sandbox: unverified
@@ -942,7 +959,7 @@ operations:
   transports:
     cli:
       name: nexus agent spec set
-      source: src/nexus/cli/commands/agent.py:494
+      source: src/nexus/cli/commands/agent.py:514
   profiles:
     lite: unverified
     sandbox: unverified
@@ -959,7 +976,7 @@ operations:
   transports:
     cli:
       name: nexus agent spec show
-      source: src/nexus/cli/commands/agent.py:470
+      source: src/nexus/cli/commands/agent.py:490
   profiles:
     lite: unverified
     sandbox: unverified
@@ -976,7 +993,7 @@ operations:
   transports:
     cli:
       name: nexus agent status
-      source: src/nexus/cli/commands/agent.py:421
+      source: src/nexus/cli/commands/agent.py:441
   profiles:
     lite: unverified
     sandbox: unverified
@@ -993,7 +1010,7 @@ operations:
   transports:
     cli:
       name: nexus agent transition
-      source: src/nexus/cli/commands/agent.py:346
+      source: src/nexus/cli/commands/agent.py:366
     grpc_expose:
       name: agent_transition
       source: src/nexus/services/agents/agent_rpc_service.py:811
@@ -1015,7 +1032,7 @@ operations:
   transports:
     cli:
       name: nexus agent update
-      source: src/nexus/cli/commands/agent.py:252
+      source: src/nexus/cli/commands/agent.py:272
   profiles:
     lite: unverified
     sandbox: unverified
@@ -1032,7 +1049,7 @@ operations:
   transports:
     cli:
       name: nexus agent warmup
-      source: src/nexus/cli/commands/agent.py:515
+      source: src/nexus/cli/commands/agent.py:535
   profiles:
     lite: unverified
     sandbox: unverified
@@ -1049,7 +1066,7 @@ operations:
   transports:
     cli:
       name: nexus agent
-      source: src/nexus/cli/commands/agent.py:47
+      source: src/nexus/cli/commands/agent.py:49
   profiles:
     lite: supported
     sandbox: supported
@@ -15132,6 +15149,14 @@ parity_warnings:
   - grpc_typed
   - http
   - mcp
+- operation_id: agent.report
+  has:
+  - cli
+  missing:
+  - grpc_typed
+  - http
+  - mcp
+  - sdk
 - operation_id: agent.spec
   has:
   - cli

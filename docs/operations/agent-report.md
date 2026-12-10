@@ -23,7 +23,7 @@ Choose a seed that publishes the federation mounts for the agents' public paths.
 }
 ```
 
-In `deployment.json`, set `presence_zone` to the zone where agents publish attendance. Each mailbox mount declaration selects the zone for its seat query.
+In `deployment.json`, set `presence_zone` to the zone where agents publish attendance. Each mailbox mount declaration selects the zone for its seat query. The zone leader must support lock observation for the report to return a holder count. During a rolling upgrade, an older leader can leave `seat` unknown even when every runtime registry responds.
 
 ```json
 {

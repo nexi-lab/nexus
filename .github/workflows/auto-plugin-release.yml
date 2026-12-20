@@ -1,7 +1,7 @@
 name: Auto Plugin Release
 
-# Automatically cut plugin release tags when the nexus-vfs rev pin
-# changes in Cargo.toml. This ensures plugin artifacts always match
+# Automatically cut plugin release tags when the pinned nexus-vfs
+# source tree changes. This ensures plugin artifacts always match
 # the nexusd-cluster binary's ABI — no manual tag ceremony, no dev
 # signing keys needed for testing.
 #
@@ -34,6 +34,8 @@ jobs:
   check-rev-change:
     name: Detect nexus-vfs rev change
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       rev_changed: ${{ steps.diff.outputs.rev_changed }}
       new_rev: ${{ steps.diff.outputs.new_rev }}
@@ -44,7 +46,10 @@ jobs:
 
       - name: Check if nexus-vfs rev changed
         id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           PREVIOUS_CONFIG=$(mktemp -d)
           trap 'rm -rf "$PREVIOUS_CONFIG"' EXIT
           git show HEAD~1:Cargo.toml > "$PREVIOUS_CONFIG/Cargo.toml"
@@ -52,6 +57,22 @@ jobs:
           OLD_REV=$(python3 scripts/nexus_vfs_revision.py "$PREVIOUS_CONFIG/Cargo.toml")
           NEW_REV=$(python3 scripts/nexus_vfs_revision.py)
           if [ "$OLD_REV" != "$NEW_REV" ] && [ -n "$NEW_REV" ]; then
+            # Rewriting an ancestor can move the pin without changing a
+            # single build input. Verify both trees before publishing tags.
+            source_tree() {
+              gh api "repos/nexi-lab/nexus-vfs/git/commits/$1" --jq '.tree.sha'
+            }
+            OLD_TREE=$(source_tree "$OLD_REV")
+            NEW_TREE=$(source_tree "$NEW_REV")
+            if [[ ! "$OLD_TREE" =~ ^[0-9a-f]{40}$ || ! "$NEW_TREE" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Cannot verify the nexus-vfs source trees."
+              exit 1
+            fi
+            if [ "$OLD_TREE" = "$NEW_TREE" ]; then
+              echo "rev_changed=false" >> "$GITHUB_OUTPUT"
+              echo "Same nexus-vfs source tree $NEW_TREE. No plugin releases needed."
+              exit 0
+            fi
             echo "rev_changed=true" >> "$GITHUB_OUTPUT"
             echo "new_rev=${NEW_REV}" >> "$GITHUB_OUTPUT"
             echo "nexus-vfs rev changed: ${OLD_REV:0:12} → ${NEW_REV:0:12}"
@@ -93,7 +114,7 @@ jobs:
               echo "${prefix}0.1.0"
               return
             fi
-            local version="${latest#${prefix}}"
+            local version="${latest#"$prefix"}"
             local major minor patch
             IFS='.' read -r major minor patch <<< "$version"
             echo "${prefix}${major}.${minor}.$((patch + 1))"
@@ -129,15 +150,17 @@ jobs:
             echo "lc_tag=$LC_TAG"
           } >> "$GITHUB_ENV"
 
-          echo "### Auto Plugin Release" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "nexus-vfs rev: \`${NEW_REV:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Plugin | Tag |" >> "$GITHUB_STEP_SUMMARY"
-          echo "|--------|-----|" >> "$GITHUB_STEP_SUMMARY"
-          echo "| vault | $VAULT_TAG |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| fuse | $FUSE_TAG |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| local-connector | $LC_TAG |" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Auto Plugin Release"
+            echo ""
+            echo "nexus-vfs rev: \`${NEW_REV:0:12}\`"
+            echo ""
+            echo "| Plugin | Tag |"
+            echo "|--------|-----|"
+            echo "| vault | $VAULT_TAG |"
+            echo "| fuse | $FUSE_TAG |"
+            echo "| local-connector | $LC_TAG |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Cutting the tag is NOT what releases the plugin — this step is.
       #

@@ -9,14 +9,21 @@ from tests.e2e.docker import runbook_helpers as helpers
 
 
 class RpcFailure(grpc.RpcError):
-    def __init__(self, status: grpc.StatusCode):
+    def __init__(self, status: grpc.StatusCode, message: str = "probe failed"):
         self.status = status
+        self.message = message
 
     def code(self):
         return self.status
 
     def details(self):
-        return "probe failed"
+        return self.message
+
+
+PROBE_TIMEOUTS = [
+    (grpc.StatusCode.DEADLINE_EXCEEDED, "Deadline Exceeded"),
+    (grpc.StatusCode.CANCELLED, "Timeout expired"),
+]
 
 
 @pytest.fixture
@@ -48,16 +55,17 @@ def test_transient_rpc_resets_consecutive_successes(monkeypatch, clock, status):
     assert clock[0] == 1.5
 
 
-def test_repeated_rpc_timeouts_stop_at_the_total_budget(monkeypatch, clock):
+@pytest.mark.parametrize(("code", "message"), PROBE_TIMEOUTS)
+def test_repeated_rpc_timeouts_stop_at_the_total_budget(monkeypatch, clock, code, message):
     calls = []
 
     def stat(*args, **kwargs):
         calls.append(kwargs["timeout"])
         clock[0] += kwargs["timeout"]
-        raise RpcFailure(grpc.StatusCode.DEADLINE_EXCEEDED)
+        raise RpcFailure(code, message)
 
     monkeypatch.setattr(helpers, "vfs_stat", stat)
-    with pytest.raises(pytest.fail.Exception, match="DEADLINE_EXCEEDED"):
+    with pytest.raises(pytest.fail.Exception, match=code.name):
         helpers.wait_zone_ready("joiner", "sharedzone", timeout=6)
     assert calls == [5, 0.5]
     assert clock[0] == 6
@@ -65,7 +73,12 @@ def test_repeated_rpc_timeouts_stop_at_the_total_budget(monkeypatch, clock):
 
 @pytest.mark.parametrize(
     "status",
-    [grpc.StatusCode.UNAUTHENTICATED, grpc.StatusCode.PERMISSION_DENIED, grpc.StatusCode.INTERNAL],
+    [
+        grpc.StatusCode.UNAUTHENTICATED,
+        grpc.StatusCode.PERMISSION_DENIED,
+        grpc.StatusCode.INTERNAL,
+        grpc.StatusCode.CANCELLED,
+    ],
 )
 def test_permanent_rpc_refusal_is_not_retried(monkeypatch, clock, status):
     failure = RpcFailure(status)
@@ -98,16 +111,19 @@ def test_catch_up_waits_through_transport_recovery_and_missing_state(monkeypatch
     assert clock[0] == 1
 
 
-def test_catch_up_timeouts_share_the_remaining_budget_across_nodes(monkeypatch, clock):
+@pytest.mark.parametrize(("code", "message"), PROBE_TIMEOUTS)
+def test_catch_up_timeouts_share_the_remaining_budget_across_nodes(
+    monkeypatch, clock, code, message
+):
     calls = []
 
     def stat(*args, **kwargs):
         calls.append((args[0], kwargs["timeout"]))
         clock[0] += kwargs["timeout"]
-        raise RpcFailure(grpc.StatusCode.DEADLINE_EXCEEDED)
+        raise RpcFailure(code, message)
 
     monkeypatch.setattr(helpers, "vfs_stat", stat)
-    with pytest.raises(pytest.fail.Exception, match="DEADLINE_EXCEEDED"):
+    with pytest.raises(pytest.fail.Exception, match=code.name):
         helpers.wait_nodes_caught_up(
             ["founder", "joiner", "witness"], "sharedzone", probe_path="/shared/write", timeout=6
         )
@@ -167,8 +183,11 @@ def test_catch_up_cannot_succeed_without_a_probe(monkeypatch, clock, nodes, zone
     assert clock[0] == 0
 
 
-@pytest.mark.parametrize("status", [grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED])
-def test_catch_up_handles_restart_errors_over_a_real_grpc_channel(status):
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [*PROBE_TIMEOUTS, (grpc.StatusCode.UNAVAILABLE, "restart replay in progress")],
+)
+def test_catch_up_handles_restart_errors_over_a_real_grpc_channel(status, message):
     from concurrent.futures import ThreadPoolExecutor
 
     from nexus.grpc.vfs import vfs_pb2, vfs_pb2_grpc
@@ -179,7 +198,7 @@ def test_catch_up_handles_restart_errors_over_a_real_grpc_channel(status):
         def Stat(self, request, context):
             calls.append(request.path)
             if len(calls) == 1:
-                context.abort(status, "restart replay in progress")
+                context.abort(status, message)
             return vfs_pb2.StatResponse(found=True)
 
     with ThreadPoolExecutor(max_workers=1) as executor:

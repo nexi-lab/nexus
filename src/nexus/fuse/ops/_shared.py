@@ -416,14 +416,8 @@ def file_fingerprint_from_metadata(metadata: Any) -> str | None:
     """Extract a content fingerprint from backend metadata."""
     if metadata is None:
         return None
-    if isinstance(metadata, dict):
-        for field in ("content_id", "hash", "fingerprint", "etag", "version"):
-            value = metadata.get(field)
-            if value is not None:
-                return str(value)
-        return None
-    for field in ("content_id", "hash", "fingerprint", "etag", "version"):
-        value = getattr(metadata, field, None)
+    for key in ("content_id", "hash", "fingerprint", "etag", "version"):
+        value = metadata.get(key) if isinstance(metadata, dict) else getattr(metadata, key, None)
         if value is not None:
             return str(value)
     return None

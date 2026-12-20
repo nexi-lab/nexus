@@ -664,12 +664,16 @@ def _readiness_stat(
     try:
         return vfs_stat(target, path, api_key=api_key, zone_id=zone_id, timeout=timeout)
     except grpc.RpcError as error:
-        if error.code() not in (
-            grpc.StatusCode.UNAVAILABLE,
-            grpc.StatusCode.DEADLINE_EXCEEDED,
+        # Tonic reports its server-side deadline as CANCELLED("Timeout expired")
+        # when it fires before the client timer. Preserve any other cancellation.
+        code = error.code()
+        server_timeout = code == grpc.StatusCode.CANCELLED and error.details() == "Timeout expired"
+        if (
+            code not in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED)
+            and not server_timeout
         ):
             raise
-        return {"error": f"{error.code().name}: {error.details()}"}
+        return {"error": f"{code.name}: {error.details()}"}
 
 
 def wait_nodes_caught_up(

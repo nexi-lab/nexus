@@ -170,6 +170,32 @@ fn stat_local_connector(drv: &LocalConnectorDriver, path: &str) -> Result<(u64, 
         .map_err(storage_error_to_plugin_code)
 }
 
+fn reference_stat_local_connector(
+    drv: &LocalConnectorDriver,
+    path: &str,
+) -> Result<nexus_plugin_abi::ReferenceStatV1, i32> {
+    let attrs = drv.backend.stat_reference(path).map_err(|err| match err {
+        kernel::abc::object_store::StorageError::IOError(e)
+            if e.kind() == std::io::ErrorKind::PermissionDenied =>
+        {
+            nexus_plugin_abi::PluginResult::PermissionDenied as i32
+        }
+        kernel::abc::object_store::StorageError::IOError(e)
+            if e.kind() == std::io::ErrorKind::InvalidInput =>
+        {
+            nexus_plugin_abi::PluginResult::InvalidArgument as i32
+        }
+        e => storage_error_to_plugin_code(e),
+    })?;
+    Ok(nexus_plugin_abi::ReferenceStatV1 {
+        size: attrs.size,
+        is_dir: u8::from(attrs.is_dir),
+        mode: attrs.mode,
+        has_modified_at: u8::from(attrs.modified_at_ms.is_some()),
+        modified_at_ms: attrs.modified_at_ms.unwrap_or_default(),
+    })
+}
+
 fn system_ctx() -> OperationContext {
     // Driver runs inside the kernel's trust boundary; the syscall's
     // OperationContext already authorized the request upstream.  We
@@ -196,6 +222,7 @@ declare_driver_plugin!("local-connector", LocalConnectorDriver, {
     delete_file: delete_file_local_connector,
     rmdir: rmdir_local_connector,
     stat: stat_local_connector,
+    reference_stat: reference_stat_local_connector,
 });
 
 #[cfg(test)]
@@ -340,6 +367,31 @@ mod tests {
             physical.display()
         );
         assert_eq!(fs::read(&physical).unwrap(), b"{\"task\":\"hello\"}");
+    }
+
+    #[test]
+    fn reference_stat_observes_the_current_object_and_a_missing_path() {
+        let root = TempDir::new().unwrap();
+        let drv = fresh_driver_with_root(&root);
+        let file = root.path().join("ledger");
+        fs::write(&file, b"original").unwrap();
+        fs::write(&file, b"new").unwrap();
+        let observation = reference_stat_local_connector(&drv, "ledger").unwrap();
+        let attrs =
+            kernel::abc::object_store::ReferenceMetadata::from(fs::metadata(&file).unwrap());
+        assert_eq!(
+            (observation.size, observation.is_dir, observation.mode),
+            (3, 0, attrs.mode)
+        );
+        assert_eq!(
+            (observation.has_modified_at != 0).then_some(observation.modified_at_ms),
+            attrs.modified_at_ms
+        );
+        fs::remove_file(file).unwrap();
+        assert_eq!(
+            reference_stat_local_connector(&drv, "ledger").unwrap_err(),
+            nexus_plugin_abi::PluginResult::NotFound as i32
+        );
     }
 
     #[test]

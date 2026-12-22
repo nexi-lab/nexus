@@ -167,6 +167,26 @@ def _poll_for_bytes(
     )
 
 
+def test_origin_stat_observes_a_native_rewrite(
+    topology: CcTasksTopology, api_key: str, ready_stack: None
+) -> None:
+    name = f"reference-{uuid.uuid4().hex}"
+    path = f"/shared/cc-tasks/{name}"
+    initial = b"created through the shared mount"
+    replacement = b"rewritten externally"
+    origin = topology.founder_grpc
+    try:
+        written = runbook_helpers.vfs_write(origin, path, initial, api_key=api_key)
+        assert written["result"]["size"] == len(initial), written
+        cc_tasks_share_helpers.host_task_write(topology.founder_container, f"/{name}", replacement)
+        row = runbook_helpers.vfs_stat(origin, path, api_key=api_key)
+        contents = runbook_helpers.vfs_read(origin, path, api_key=api_key)
+        assert contents["result"]["content"] == replacement, contents
+        assert row["result"]["found"] and row["result"]["size"] == len(replacement), row
+    finally:
+        runbook_helpers.vfs_delete(origin, path, api_key=api_key)
+
+
 # ---------------------------------------------------------------------------
 # Workflow 1: merged view — each node writes to its own host fs, both
 # sides see the union via metastore observation.

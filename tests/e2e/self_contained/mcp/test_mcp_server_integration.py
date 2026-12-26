@@ -78,17 +78,18 @@ def extract_items(result: str | list | dict) -> list:
 
 
 @pytest.fixture(scope="module")
-async def nexus_fs(tmp_path_factory):
+async def nexus_fs(tmp_path_factory, node_identity):
     """Create a real NexusFS instance with CASLocalBackend for testing."""
     base = tmp_path_factory.mktemp("nexus_mcp_integration")
     (base / "storage").mkdir()
     backend = CASLocalBackend(root_path=str(base / "storage"))
-    nx = create_nexus_fs(
-        backend=backend,
-        metadata_store=str(base / "meta"),
-        record_store=SQLAlchemyRecordStore(db_path=str(base / "records.db")),
-        permissions=PermissionConfig(enforce=False),  # Disable permissions for testing
-    )
+    with node_identity(base):
+        nx = create_nexus_fs(
+            backend=backend,
+            metadata_store=str(base / "meta"),
+            record_store=SQLAlchemyRecordStore(db_path=str(base / "records.db")),
+            permissions=PermissionConfig(enforce=False),  # Disable permissions for testing
+        )
     yield nx
     # Use sync close — aclose() drains all hooks with 10s timeouts per hook,
     # causing teardown hangs in CI.  Sync close is fine for SQLite tests with

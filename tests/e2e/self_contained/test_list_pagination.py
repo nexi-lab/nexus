@@ -16,15 +16,18 @@ from nexus.factory import create_nexus_fs
 
 
 @pytest.fixture(scope="module")
-async def nexus_fs(tmp_path_factory):
+async def nexus_fs(tmp_path_factory, node_identity):
     """Create a NexusFS instance for testing via factory."""
     base = tmp_path_factory.mktemp("nexus_pagination")
     (base / "data").mkdir()
     backend = CASLocalBackend(str(base / "data"))
     metadata_store = str(base / "meta")
-    nx = create_nexus_fs(
-        backend=backend, metadata_store=metadata_store, permissions=PermissionConfig(enforce=False)
-    )
+    with node_identity(base):
+        nx = create_nexus_fs(
+            backend=backend,
+            metadata_store=metadata_store,
+            permissions=PermissionConfig(enforce=False),
+        )
     yield nx
     nx.close()
 
@@ -38,18 +41,19 @@ async def nexus_fs_with_files(nexus_fs):
 
 
 @pytest.fixture(scope="module")
-async def nexus_fs_large(tmp_path_factory):
+async def nexus_fs_large(tmp_path_factory, node_identity):
     """Create NexusFS with 1000 test files for scale testing."""
     base = tmp_path_factory.mktemp("nexus_pagination_large")
     (base / "data").mkdir()
     backend = CASLocalBackend(str(base / "data"))
     metadata_store = str(base / "meta")
-    nx = create_nexus_fs(
-        backend=backend,
-        metadata_store=metadata_store,
-        permissions=PermissionConfig(enforce=False),
-        enable_write_buffer=False,  # sync observer — 1000-file burst can overflow pipe buffer
-    )
+    with node_identity(base):
+        nx = create_nexus_fs(
+            backend=backend,
+            metadata_store=metadata_store,
+            permissions=PermissionConfig(enforce=False),
+            enable_write_buffer=False,  # sync observer — 1000-file burst can overflow pipe buffer
+        )
 
     # Create 1000 files in batches
     for i in range(1000):

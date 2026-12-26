@@ -665,6 +665,9 @@ def _readiness_stat(
         return vfs_stat(target, path, api_key=api_key, zone_id=zone_id, timeout=timeout)
     except grpc.RpcError as error:
         if error.code() not in (
+            # Tonic can report an expired per-RPC timeout as CANCELLED.
+            # The outer observer still owns the deadline for obtaining a Stat.
+            grpc.StatusCode.CANCELLED,
             grpc.StatusCode.UNAVAILABLE,
             grpc.StatusCode.DEADLINE_EXCEEDED,
         ):

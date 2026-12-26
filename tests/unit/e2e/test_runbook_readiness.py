@@ -7,6 +7,12 @@ import pytest
 
 from tests.e2e.docker import runbook_helpers as helpers
 
+INTERRUPTED_PROBES = (
+    grpc.StatusCode.UNAVAILABLE,
+    grpc.StatusCode.DEADLINE_EXCEEDED,
+    grpc.StatusCode.CANCELLED,
+)
+
 
 class RpcFailure(grpc.RpcError):
     def __init__(self, status: grpc.StatusCode):
@@ -30,7 +36,7 @@ def clock(monkeypatch):
     return now
 
 
-@pytest.mark.parametrize("status", [grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED])
+@pytest.mark.parametrize("status", INTERRUPTED_PROBES)
 def test_transient_rpc_resets_consecutive_successes(monkeypatch, clock, status):
     replies = iter([{}, RpcFailure(status), {}, {}])
     calls = []
@@ -80,7 +86,7 @@ def test_permanent_rpc_refusal_is_not_retried(monkeypatch, clock, status):
     assert clock[0] == 0
 
 
-@pytest.mark.parametrize("status", [grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED])
+@pytest.mark.parametrize("status", INTERRUPTED_PROBES)
 def test_catch_up_waits_through_transport_recovery_and_missing_state(monkeypatch, clock, status):
     replies = iter([RpcFailure(status), {"result": {"found": False}}, {"result": {"found": True}}])
     calls = []
@@ -167,7 +173,7 @@ def test_catch_up_cannot_succeed_without_a_probe(monkeypatch, clock, nodes, zone
     assert clock[0] == 0
 
 
-@pytest.mark.parametrize("status", [grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED])
+@pytest.mark.parametrize("status", INTERRUPTED_PROBES)
 def test_catch_up_handles_restart_errors_over_a_real_grpc_channel(status):
     from concurrent.futures import ThreadPoolExecutor
 

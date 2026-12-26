@@ -205,7 +205,7 @@ class BaseRemoteNexusFS:
         Raises:
             Appropriate NexusError subclass based on error code
         """
-        code = error.get("code", -32603)
+        code = error.get("code", RPCErrorCode.INTERNAL_ERROR.value)
         message = error.get("message", "Unknown error")
         data = error.get("data")
 

@@ -1,0 +1,4 @@
+# Generated contracts are verified byte-for-byte against their pinned sources.
+contracts/**/*.gen.json text eol=lf
+src/nexus/contracts/_vfs_rpc_codes.py text eol=lf
+src/nexus/grpc/vfs/zone_runtime_pb2*.py text eol=lf

@@ -39,7 +39,10 @@ def _open_kernel(data_dir: Path) -> KernelClient:
     return client
 
 
-def test_managed_agent_session_mailbox_roundtrip(tmp_path: Path) -> None:
+def test_managed_agent_session_mailbox_roundtrip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NEXUS_IDENTITY_DIR", str(tmp_path / "identity"))
     client = _open_kernel(tmp_path)
     try:
         script = (

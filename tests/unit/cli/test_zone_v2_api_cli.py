@@ -22,6 +22,26 @@ def test_create_uses_public_v2_api(monkeypatch) -> None:
     assert calls[0][4]["json_body"]["zone_id"] == "team-alpha"
 
 
+def test_join_uses_configured_seeds_and_preserves_explicit_retry(monkeypatch) -> None:
+    calls = []
+
+    def fake_call(remote_url, remote_api_key, method, path, **kwargs):
+        calls.append(kwargs)
+        return {"operation_id": "op-join"}
+
+    monkeypatch.setattr(zone_module, "api_call", fake_call)
+    runner = CliRunner()
+    cmd = ["join", "team-alpha", "--remote-url", "http://localhost:2026"]
+    assert runner.invoke(zone_module.zone, cmd).exit_code == 0
+    assert calls[0]["json_body"] == {"peers": [], "learner": False}
+    old = cmd + ["--peers", "host:2126"]
+    assert runner.invoke(zone_module.zone, old).exit_code == 2
+    assert len(calls) == 1
+    assert runner.invoke(zone_module.zone, old + ["--idempotency-key", "original"]).exit_code == 0
+    assert calls[1]["idempotency_key"] == "original"
+    assert calls[1]["json_body"]["peers"] == ["host:2126"]
+
+
 def test_mount_and_unmount_use_operation_api(monkeypatch) -> None:
     calls = []
 
@@ -116,3 +136,22 @@ def test_wait_reports_a_terminal_failure(monkeypatch) -> None:
     )
     assert result.exit_code != 0
     assert "operation op-1 failed" in result.output
+
+
+def test_wait_surfaces_operator_recovery_without_polling_again(monkeypatch) -> None:
+    def held(*args, **kwargs):
+        return {
+            "state": "waiting_dependency",
+            "step": "runtime-recovery-required",
+            "retryable": False,
+            "error": {
+                "code": "ZONE_RUNTIME_RECOVERY_REQUIRED",
+                "message": "recover original membership",
+            },
+        }
+
+    monkeypatch.setattr(zone_module, "api_call", held)
+    result = CliRunner().invoke(
+        zone_module.zone, ["wait", "op-1", "--remote-url", "http://localhost:2026"]
+    )
+    assert result.exit_code != 0 and "recover original membership" in result.output

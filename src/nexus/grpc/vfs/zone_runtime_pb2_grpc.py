@@ -26,7 +26,12 @@ if _version_not_supported:
 
 
 class ZoneRuntimeServiceStub(object):
-    """Missing associated documentation comment in .proto file."""
+    """A FAILED_PRECONDITION from a mutation carries nexus-zone-precondition
+    in the gRPC trailers. "refused" is a definitive refusal of this request.
+    "in-flight" means to query or retry the same operation. "recovery-required"
+    means the recorded intent needs operator reconciliation before execution.
+    Older servers can return FAILED_PRECONDITION without a disposition.
+    """
 
     def __init__(self, channel):
         """Constructor.
@@ -82,19 +87,29 @@ class ZoneRuntimeServiceStub(object):
 
 
 class ZoneRuntimeServiceServicer(object):
-    """Missing associated documentation comment in .proto file."""
+    """A FAILED_PRECONDITION from a mutation carries nexus-zone-precondition
+    in the gRPC trailers. "refused" is a definitive refusal of this request.
+    "in-flight" means to query or retry the same operation. "recovery-required"
+    means the recorded intent needs operator reconciliation before execution.
+    Older servers can return FAILED_PRECONDITION without a disposition.
+    """
 
     def ZoneCreate(self, request, context):
         """Create a new tenant/data zone. Idempotent per operation_id; the same
-        address book replays the original receipt, a different one is refused.
+        request replays the original receipt, a different one is refused.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ZoneJoin(self, request, context):
-        """Join an existing zone. NEVER bootstraps a founder — a join that cannot
-        reach a peer fails loudly instead of degrading into a create (R9).
+        """Join an existing zone: request membership through the node's seed
+        addresses. JOINED means this node's applied ConfState names it as the
+        requested learner or voter on a new execution. A replay returns the
+        evidence recorded by the original execution. No leader admitting it is UNAVAILABLE: the
+        operation stays PENDING with no replica left behind, and a retry of the
+        same operation_id drives it again. NEVER bootstraps a founder — a join
+        can never degrade into a create (R9).
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -207,7 +222,12 @@ def add_ZoneRuntimeServiceServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class ZoneRuntimeService(object):
-    """Missing associated documentation comment in .proto file."""
+    """A FAILED_PRECONDITION from a mutation carries nexus-zone-precondition
+    in the gRPC trailers. "refused" is a definitive refusal of this request.
+    "in-flight" means to query or retry the same operation. "recovery-required"
+    means the recorded intent needs operator reconciliation before execution.
+    Older servers can return FAILED_PRECONDITION without a disposition.
+    """
 
     @staticmethod
     def ZoneCreate(request,

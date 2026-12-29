@@ -66,7 +66,7 @@ graph LR
     R -->|matches /workspace| L[LocalBackend<br/>/var/nexus/data]
     R -->|matches /cloud| G[GCSBackend<br/>gs://my-bucket]
 
-    L -->|writes| D1[/var/nexus/data/cas/ab/cd/...]
+    L -->|writes| D1["/var/nexus/data/cas/ab/cd/..."]
     G -->|uploads| D2[gs://my-bucket/cas/ab/cd/...]
 ```
 

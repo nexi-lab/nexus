@@ -260,9 +260,9 @@ graph TB
     G1[Direct Grant:<br/>editor on /shared/]
     G2[Direct Grant:<br/>viewer on /logs/]
 
-    F1[/workspace/alice/data.txt]
-    F2[/shared/report.txt]
-    F3[/logs/system.log]
+    F1["/workspace/alice/data.txt"]
+    F2["/shared/report.txt"]
+    F3["/logs/system.log"]
 
     A -->|inherits from| U
     A -->|direct grant| G1

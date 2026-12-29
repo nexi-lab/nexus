@@ -67,22 +67,22 @@ cannot be used as mount points.
 ```mermaid
 sequenceDiagram
     participant User
-    participant mount()
-    participant URI Parser
-    participant Backend Factory
+    participant Mount as mount()
+    participant Parser as URI Parser
+    participant Factory as Backend Factory
     participant Kernel
 
-    User->>mount(): mount("s3://bucket", "local://./data")
-    mount()->>URI Parser: parse_uri("s3://bucket")
-    URI Parser-->>mount(): MountSpec(scheme=s3, authority=bucket, ...)
-    mount()->>URI Parser: parse_uri("local://./data")
-    URI Parser-->>mount(): MountSpec(scheme=local, authority=./data, ...)
-    mount()->>Backend Factory: create_backend(s3_spec)
-    Backend Factory-->>mount(): S3 backend instance
-    mount()->>Backend Factory: create_backend(local_spec)
-    Backend Factory-->>mount(): Local backend instance
-    mount()->>Kernel: register mount(/s3/bucket/, s3_backend)
-    mount()->>Kernel: register mount(/local/data/, local_backend)
+    User->>Mount: mount("s3://bucket", "local://./data")
+    Mount->>Parser: parse_uri("s3://bucket")
+    Parser-->>Mount: MountSpec(scheme=s3, authority=bucket, ...)
+    Mount->>Parser: parse_uri("local://./data")
+    Parser-->>Mount: MountSpec(scheme=local, authority=./data, ...)
+    Mount->>Factory: create_backend(s3_spec)
+    Factory-->>Mount: S3 backend instance
+    Mount->>Factory: create_backend(local_spec)
+    Factory-->>Mount: Local backend instance
+    Mount->>Kernel: register mount(/s3/bucket/, s3_backend)
+    Mount->>Kernel: register mount(/local/data/, local_backend)
     Kernel-->>User: NexusFS kernel
 ```
 

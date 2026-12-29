@@ -65,19 +65,19 @@ python langgraph_react_demo.py
 graph TB
     Start([🎯 Task: Find async patterns]) --> Think[🤔 Think<br/>Agent reasons about approach]
 
-    Think --> Act1[⚙️ Act: grep_files<br/>"async def /workspace"]
+    Think --> Act1["⚙️ Act: grep_files<br/>#quot;async def /workspace#quot;"]
 
     Act1 --> Observe1[👀 Observe<br/>Found 12 matches]
 
     Observe1 --> Think2[🤔 Think<br/>Need to read examples]
 
-    Think2 --> Act2[⚙️ Act: read_file<br/>"cat /workspace/api.py"]
+    Think2 --> Act2["⚙️ Act: read_file<br/>#quot;cat /workspace/api.py#quot;"]
 
     Act2 --> Observe2[👀 Observe<br/>See async patterns]
 
     Observe2 --> Think3[🤔 Think<br/>Ready to write report]
 
-    Think3 --> Act3[⚙️ Act: write_file<br/>"/reports/analysis.md"]
+    Think3 --> Act3["⚙️ Act: write_file<br/>#quot;/reports/analysis.md#quot;"]
 
     Act3 --> Done([✅ Complete])
 

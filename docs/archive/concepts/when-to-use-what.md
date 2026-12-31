@@ -408,7 +408,7 @@ graph TD
 
     Complex --> Q3{Hierarchies?}
     Q3 -->|Yes| Namespaces[Use ReBAC Namespaces]
-    Q3 -->|No| Flat[Use ReBAC (flat)]
+    Q3 -->|No| Flat["Use ReBAC (flat)"]
 
     VFS --> Done1[Done!]
     Isolated --> Done2[Done!]
